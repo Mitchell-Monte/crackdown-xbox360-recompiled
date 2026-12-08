@@ -12,14 +12,26 @@ using GuestFunction = void (*)(PPCContext&, uint8_t*);
 // guest_bindings_base.cpp and guest_bindings_tu6.cpp say which guest function each one replaces, and `original` is that
 // function's own code.
 void FilterPadState(PPCContext&, uint8_t*, GuestFunction original);
+void FilterKeystroke(PPCContext&, uint8_t*, GuestFunction original);
 void CameraConstructed(PPCContext&, uint8_t*, GuestFunction original);
 void AudioBarrier(PPCContext&, uint8_t*, GuestFunction original);
 void AudioResetEvent(PPCContext&, uint8_t*);
 void AudioMixerCallback(PPCContext&, uint8_t*, GuestFunction original);
 void WaveInstanceSetup(PPCContext&, uint8_t*, GuestFunction original);
-void AudioReleaseHandle(PPCContext&, uint8_t*, GuestFunction original);
 
 void DamageEntry(PPCContext&, uint8_t*, GuestFunction original);
+void CoopChecksumStep(PPCContext&, uint8_t*, GuestFunction original);
+void CrowdViewDistance(PPCContext&, uint8_t*, GuestFunction original);
+void CrowdCamera(PPCContext&, uint8_t*, GuestFunction original);
+void CrowdJobStage(PPCContext&, uint8_t*, GuestFunction original);
+void CrowdRenderStage(PPCContext&, uint8_t*, GuestFunction original);
+void SeedUseA(PPCContext&, uint8_t*, GuestFunction original);
+void SeedUseB(PPCContext&, uint8_t*, GuestFunction original);
+void SeedUseC(PPCContext&, uint8_t*, GuestFunction original);
+void SeedUseD(PPCContext&, uint8_t*, GuestFunction original);
+void CrowdUpdate(PPCContext&, uint8_t*, GuestFunction original);
+void WorldFrame(PPCContext&, uint8_t*, GuestFunction original);
+void SimWorldFrame(PPCContext&, uint8_t*, GuestFunction original);
 void FireWeaponTracked(PPCContext&, uint8_t*, GuestFunction original);
 void VehicleDamage(PPCContext&, uint8_t*, GuestFunction original);
 void EngineTorque(PPCContext&, uint8_t*, GuestFunction original);
@@ -44,6 +56,75 @@ void SwapBuilder(PPCContext&, uint8_t*, GuestFunction original);
 
 void GpuFence(PPCContext&, uint8_t*, GuestFunction original);
 void GpuPoll(PPCContext&, uint8_t*, GuestFunction original);
+void RingProgressWait(PPCContext&, uint8_t*, GuestFunction original);
+
+// null_guards.cpp
+void BoltRenderAttach(PPCContext&, uint8_t*, GuestFunction original);
+
+// harpoon_bolts.cpp
+void BoltConstructed(PPCContext&, uint8_t*, GuestFunction original);
+void BoltDestroyed(PPCContext&, uint8_t*, GuestFunction original);
+
+// gang_aggression.cpp
+void GangIdleDecayTime(PPCContext&, uint8_t*, GuestFunction original);
+void GangActiveDecayTime(PPCContext&, uint8_t*, GuestFunction original);
+void GangDecayWaitTime(PPCContext&, uint8_t*, GuestFunction original);
+void GangMaxRating(PPCContext&, uint8_t*, GuestFunction original);
+void GangSetRating(PPCContext&, uint8_t*, GuestFunction original);
+void GangEnforcers(PPCContext&, uint8_t*, GuestFunction original);
+void GangUpdate(PPCContext&, uint8_t*, GuestFunction original);
+void DriveChase(PPCContext&, uint8_t*, GuestFunction original);
+void GangAddCharacterType(PPCContext&, uint8_t*, GuestFunction original);
+void GangAddVehicleType(PPCContext&, uint8_t*, GuestFunction original);
+void GangAddOccupant(PPCContext&, uint8_t*, GuestFunction original);
+void GangSetupPedestrian(PPCContext&, uint8_t*, GuestFunction original);
+void GangSetupVehicle(PPCContext&, uint8_t*, GuestFunction original);
+void GangRatingForLevel(PPCContext&, uint8_t*, GuestFunction original);
+void GangEnforcerLevel(PPCContext&, uint8_t*, GuestFunction original);
+void ObjectPoolCapacity(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficSpotPush(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficSpotTry(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficSpotPlace(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficSpotVisible(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficSpotHeading(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficSpotRoom(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficBuild(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficBuildCar(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficBuildDriver(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficFactory(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficFactoryRoom(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficFactoryRecycle(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleCreate(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleCached(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleCachedTake(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleStreamed(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleNew(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleDeferred(PPCContext&, uint8_t*, GuestFunction original);
+void PooledFactoryInit(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleFactoryReset(PPCContext&, uint8_t*, GuestFunction original);
+void CivilianCarTarget(PPCContext&, uint8_t*, GuestFunction original);
+void RingPoolEmpty(PPCContext&, uint8_t*, GuestFunction original);
+void FactoryInit(PPCContext&, uint8_t*, GuestFunction original);
+void FactorySlot(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleRelease(PPCContext&, uint8_t*, GuestFunction original);
+void KillObjectA(PPCContext&, uint8_t*, GuestFunction original);
+void VehicleTeardown(PPCContext&, uint8_t*, GuestFunction original);
+void TrafficRangeCheck(PPCContext&, uint8_t*, GuestFunction original);
+void TransformPoolAlloc(PPCContext&, uint8_t*, GuestFunction original);
+void TransformPoolEmpty(PPCContext&, uint8_t*, GuestFunction original);
+void TempVehicleInit(PPCContext&, uint8_t*, GuestFunction original);
+void GpuRingAlloc(PPCContext&, uint8_t*, GuestFunction original);
+void GpuRingSetup(PPCContext&, uint8_t*, GuestFunction original);
+void StatusProbe(PPCContext&, uint8_t*, GuestFunction original, uint32_t addr);
+void TraceBegin();
+void TraceDump(const char* why);
+void HudComponentDraw(PPCContext&, uint8_t*, GuestFunction original);
+// coop_resync.cpp
+void SimLevelDemote(PPCContext&, uint8_t*, GuestFunction original);
+// debug_watch.cpp
+void CharPhysicsOff(PPCContext&, uint8_t*, GuestFunction original);
+void CharPhysicsOn(PPCContext&, uint8_t*, GuestFunction original);
+void EntityControllerOn(PPCContext&, uint8_t*, GuestFunction original);
 
 void MenuPopupOpen(PPCContext&, uint8_t*, GuestFunction original);
 void MenuPopupYes(PPCContext&, uint8_t*, GuestFunction original);

@@ -143,6 +143,7 @@ std::vector<uint32_t> g_views;            // live views, oldest first, guarded b
 std::map<uint32_t, ViewInfo> g_view_info;  // guarded by g_views_mutex
 std::vector<uint32_t> g_screens;          // live screens, oldest first, guarded by g_views_mutex
 std::atomic<Clock::rep> g_minimap_quiet_until{0};  // after a screen change, as Clock ticks
+std::atomic<Clock::rep> g_minimap_seen{0};         // the last minimap marker projection, as Clock ticks
 
 // Hides the minimap's dots for `quiet` from now, unless they are already hidden for longer.
 void QuietMinimap(Clock::duration quiet) {
@@ -502,6 +503,7 @@ void crackdown::hooks::OrbListDescriptorPosition(PPCContext& ctx, uint8_t* base,
 // Minimap marker projection: r3 = marker, r4 = the map's viewport, r5 = clamp to the edge. Returns whether shown.
 void crackdown::hooks::OrbMinimapProjection(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   using namespace crackdown::orb_map;
+  g_minimap_seen.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed);
   const bool show_agility = ShowOnMinimap(crackdown::cheats::Cheat::AgilityOrbsOnMap);
   const bool show_hidden = ShowOnMinimap(crackdown::cheats::Cheat::HiddenOrbsOnMap);
   if (t_override || (!show_agility && !show_hidden) || !crackdown::cheats::Available()) {
@@ -526,3 +528,12 @@ void crackdown::hooks::OrbMinimapProjection(PPCContext& ctx, uint8_t* base, Gues
   t_anchor_shown = shown;
   ProjectOrbs(entry, ctx, base, marker, shown, show_agility, show_hidden, original);
 }
+
+namespace crackdown::orb_map {
+bool HudShowing() {
+  const Clock::time_point now = Clock::now();
+  const Clock::time_point seen{Clock::duration(g_minimap_seen.load(std::memory_order_relaxed))};
+  const Clock::time_point quiet_until{Clock::duration(g_minimap_quiet_until.load())};
+  return now - seen <= kStaleAfter && now > quiet_until;
+}
+}  // namespace crackdown::orb_map

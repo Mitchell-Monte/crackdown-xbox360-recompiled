@@ -119,6 +119,8 @@ void crackdown::hooks::PlayVideo(PPCContext& ctx, uint8_t* base, GuestFunction o
   WriteByte(base, singleton + kVideosEnabledOffset, enabled);
 }
 
+bool crackdown::TitleStartReached() { return g_start_reached.load(); }
+
 // The sequence's per-frame callback; its timer completion advances the sequence one step.
 void crackdown::hooks::SequenceFrame(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   if (!REXCVAR_GET(crackdown_skip_intro) || g_start_reached.load()) {

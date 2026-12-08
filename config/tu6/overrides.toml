@@ -248,3 +248,644 @@ address = 0x826F5260
 name = "crackdown_main_menu_quit_popup_state"
 registers = ["r11"]
 after_instruction = true
+
+# Crowd density: the zone spawn controller's target count (capacity * factor, f0) before rounding is scaled
+# by crackdown_crowd_density (pedestrian controller, mode 1) or crackdown_traffic_density (crowd cars); r29 is
+# the controller.
+[[midasm_hook]]
+address = 0x82369AAC
+name = "crackdown_crowd_density_scale"
+registers = ["f0", "r29"]
+after_instruction = true
+
+
+
+
+# Explosion size: after the explosion creator loads the explosion's level info (r25), its radii and push are
+# scaled by crackdown_explosion_size.
+[[midasm_hook]]
+address = 0x823B3B58
+name = "crackdown_explosion_size_scale"
+registers = ["r25"]
+after_instruction = true
+
+# Diagnostic: log the guest call chain that builds each vehicle (vehicle constructor entry, after mflr r12).
+[[midasm_hook]]
+address = 0x82515238
+name = "crackdown_vehicle_spawn_log"
+registers = ["r12", "r1"]
+after_instruction = true
+
+# Traffic density: the population manager's city traffic target (r8, after `lwz r8,80(r1)`) is scaled by
+# crackdown_traffic_density, and the per-kind caps in the population tuning are scaled with it.
+[[midasm_hook]]
+address = 0x82579160
+name = "crackdown_traffic_target_scale"
+registers = ["r8"]
+after_instruction = true
+
+# Traffic diagnostics (src/crowd_density.cpp): before `cmplw cr6,r31,r3` (TU6 0x82579188), the two vehicle pools'
+# free counts (r31, r3) and the cars still wanted (r29).
+[[midasm_hook]]
+address = 0x82579188
+name = "crackdown_traffic_pool_free"
+registers = ["r3", "r27", "r28", "r29", "r31"]
+after_instruction = false
+
+# Co-op stall fix: a one-sided "not ready" answer from sub_824B9060 skipped a step's input recording while the
+# tick advanced, leaving a hole the lockstep chain never recovers from. See src/coop_ready_fix.cpp.
+[[midasm_hook]]
+address = 0x824BCCA8
+name = "crackdown_coop_ready_wait"
+registers = ["r3"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x824BD250
+name = "crackdown_coop_ready_record"
+registers = ["r3"]
+after_instruction = false
+
+# Diagnostic: log every co-op network error code (cCWSystemLink::ReportError, after `mflr r12`).
+[[midasm_hook]]
+address = 0x82406A78
+name = "crackdown_net_error_log"
+registers = ["r4", "r12", "r1"]
+after_instruction = true
+
+# Diagnostic: co-op stall tracing in cSyncManager::CanAdvance (after `mr r31,r3`, r31 = manager).
+[[midasm_hook]]
+address = 0x824BCB30
+name = "crackdown_sync_advance_diag"
+registers = ["r31"]
+after_instruction = true
+
+# Diagnostic: record every sync item's checksum at the start of each step, before sub_8234F6A8 resets them.
+[[midasm_hook]]
+address = 0x8234F6A8
+name = "crackdown_sync_item_record"
+registers = ["r3"]
+after_instruction = false
+
+# Diagnostic: checksum position add 0 (f13 = coordinate added to the co-op checksum).
+[[midasm_hook]]
+address = 0x8234F438
+name = "crackdown_pos_sum_0"
+registers = ["f13"]
+after_instruction = false
+
+# Diagnostic: checksum position add 1 (f13 = coordinate added to the co-op checksum).
+[[midasm_hook]]
+address = 0x8234F47C
+name = "crackdown_pos_sum_1"
+registers = ["f13"]
+after_instruction = false
+
+# Diagnostic: checksum position add 2 (f13 = coordinate added to the co-op checksum).
+[[midasm_hook]]
+address = 0x8234F4C0
+name = "crackdown_pos_sum_2"
+registers = ["f13"]
+after_instruction = false
+
+# Diagnostic: checksum position add 3 (f13 = coordinate added to the co-op checksum).
+[[midasm_hook]]
+address = 0x8234F508
+name = "crackdown_pos_sum_3"
+registers = ["f13"]
+after_instruction = false
+
+# Diagnostic: checksum position add 4 (f13 = coordinate added to the co-op checksum).
+[[midasm_hook]]
+address = 0x8234F54C
+name = "crackdown_pos_sum_4"
+registers = ["f13"]
+after_instruction = false
+
+# Diagnostic: checksum position add 5 (f13 = coordinate added to the co-op checksum).
+[[midasm_hook]]
+address = 0x8234F58C
+name = "crackdown_pos_sum_5"
+registers = ["f13"]
+after_instruction = false
+
+# Co-op crowd determinism (src/crowd_capacity.cpp): crowd detail/slot decisions measured from each copy's own
+# camera are measured from the nearer player instead while a co-op session is live.
+# sub_823650E8: lvx128 v1,r0,r11 (bytes 102058C3) - v0 = crowd camera point
+[[midasm_hook]]
+address = 0x823652C8
+name = "crackdown_crowd_rank_point"
+registers = ["v0", "v1"]
+after_instruction = true
+
+# sub_82366F68: lvx128 v0,r0,r8 (bytes 100040C3) - v13 = crowd camera point
+[[midasm_hook]]
+address = 0x82366FA8
+name = "crackdown_crowd_steal_point"
+registers = ["v0", "v13"]
+after_instruction = true
+
+# sub_82366F68: lwz r7,-32(r1) (bytes 80E1FFE0) - uninitialised fallback index
+[[midasm_hook]]
+address = 0x82366F6C
+name = "crackdown_crowd_steal_index"
+registers = ["r7"]
+after_instruction = true
+
+# Closer-only detailed slots (src/crowd_capacity.cpp): only the pedestrians nearest the crowd camera ask for one of
+# the 200 detailed slots; the rest take the stock far path instead of stealing a slot every frame.
+# sub_823650E8 solo walk: lwz r10,80(r1) - scaled distance, compared with r16 next (r30 = member)
+[[midasm_hook]]
+address = 0x82365344
+name = "crackdown_crowd_cut_solo"
+registers = ["r10", "r16", "r30"]
+after_instruction = true
+
+# sub_823650E8 solo walk: lwz r11,80(r1) - visibility (> 0 = visible)
+[[midasm_hook]]
+address = 0x82365378
+name = "crackdown_crowd_cut_visible"
+registers = ["r11"]
+after_instruction = true
+
+# sub_823650E8 co-op walk: lwz r11,80(r1) - scaled distance, compared with r16 next (r30 = member)
+[[midasm_hook]]
+address = 0x823656AC
+name = "crackdown_crowd_cut_coop"
+registers = ["r11", "r16", "r30"]
+after_instruction = true
+
+# sub_823650E8 co-op walk: lwz r11,80(r1) - visibility (> 0 = visible)
+[[midasm_hook]]
+address = 0x823657A8
+name = "crackdown_crowd_cut_visible"
+registers = ["r11"]
+after_instruction = true
+
+# More detailed slots (src/crowd_capacity.cpp): the walk's "take a detailed slot" step, from a bigger pool. On true,
+# r11 = the record and the walk jumps to where it stores r11 into member r30.
+# sub_823650E8 solo walk: lis r11,17 (loc_823654D8) -> stw r11,304(r30) block at loc_82365538
+[[midasm_hook]]
+address = 0x823654D8
+name = "crackdown_crowd_slot_take"
+registers = ["r11", "r30"]
+after_instruction = false
+jump_address_on_true = 0x82365538
+
+# sub_823650E8 co-op walk: lis r11,17 (loc_82365920) -> loc_82365980
+[[midasm_hook]]
+address = 0x82365920
+name = "crackdown_crowd_slot_take"
+registers = ["r11", "r30"]
+after_instruction = false
+jump_address_on_true = 0x82365980
+
+# ---- Crowd cap raise (src/crowd_capacity.cpp; sites from handoff/tools/crowdcap/sites.txt, verified against code and image bytes) ----
+
+# Crowd cap: addi r10,r31,24 (bytes 395F0018)
+[[midasm_hook]]
+address = 0x823667A4
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r11,r31,6024 (bytes 397F1788)
+[[midasm_hook]]
+address = 0x823667E0
+name = "crackdown_crowd_reloc"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: lwz r3,24(r31) (bytes 807F0018)
+[[midasm_hook]]
+address = 0x823667EC
+name = "crackdown_crowd_load_t0"
+registers = ["r3"]
+after_instruction = true
+
+# Crowd cap: addi r7,r31,24 (bytes 38FF0018)
+[[midasm_hook]]
+address = 0x823667FC
+name = "crackdown_crowd_reloc"
+registers = ["r7"]
+after_instruction = true
+
+# Crowd cap: addi r3,r31,24 (bytes 387F0018)
+[[midasm_hook]]
+address = 0x823640C0
+name = "crackdown_crowd_reloc"
+registers = ["r3"]
+after_instruction = true
+
+# Crowd cap: addi r3,r31,6024 (bytes 387F1788)
+[[midasm_hook]]
+address = 0x823640D4
+name = "crackdown_crowd_reloc"
+registers = ["r3"]
+after_instruction = true
+
+# Crowd cap: addi r3,r31,9056 (bytes 387F2360)
+[[midasm_hook]]
+address = 0x823640E8
+name = "crackdown_crowd_reloc"
+registers = ["r3"]
+after_instruction = true
+
+# Crowd cap: addi r3,r11,11360 (bytes 386B2C60)
+[[midasm_hook]]
+address = 0x82364124
+name = "crackdown_crowd_reloc"
+registers = ["r3"]
+after_instruction = true
+
+# Crowd cap: addi r3,r11,17372 (bytes 386B43DC)
+[[midasm_hook]]
+address = 0x82364138
+name = "crackdown_crowd_reloc"
+registers = ["r3"]
+after_instruction = true
+
+# Crowd cap: addi r11,r11,12416 (bytes 396B3080)
+[[midasm_hook]]
+address = 0x82364590
+name = "crackdown_crowd_last_member"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: addi r11,r31,9208 (bytes 397F23F8)
+[[midasm_hook]]
+address = 0x823645AC
+name = "crackdown_crowd_reloc"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: addi r10,r10,12920 (bytes 394A3278)
+[[midasm_hook]]
+address = 0x823645C8
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r31,r11,11360 (bytes 3BEB2C60)
+[[midasm_hook]]
+address = 0x82366C9C
+name = "crackdown_crowd_reloc"
+registers = ["r31"]
+after_instruction = true
+
+# Crowd cap: addi r10,r10,17372 (bytes 394A43DC)
+[[midasm_hook]]
+address = 0x82366CFC
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r29,r11,17372 (bytes 3BAB43DC)
+[[midasm_hook]]
+address = 0x82366D38
+name = "crackdown_crowd_reloc"
+registers = ["r29"]
+after_instruction = true
+
+# Crowd cap: addi r10,r10,11360 (bytes 394A2C60)
+[[midasm_hook]]
+address = 0x82366DA8
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r29,24 (bytes 395D0018)
+[[midasm_hook]]
+address = 0x823648E8
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r6,r11,24 (bytes 38CB0018)
+[[midasm_hook]]
+address = 0x82366EB8
+name = "crackdown_crowd_reloc"
+registers = ["r6"]
+after_instruction = true
+
+# Crowd cap: addi r5,r11,24 (bytes 38AB0018)
+[[midasm_hook]]
+address = 0x82366EBC
+name = "crackdown_crowd_reloc"
+registers = ["r5"]
+after_instruction = true
+
+# Crowd cap: addi r10,r30,6024 (bytes 395E1788)
+[[midasm_hook]]
+address = 0x8236D5BC
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r9,r30,6028 (bytes 393E178C)
+[[midasm_hook]]
+address = 0x8236D5C0
+name = "crackdown_crowd_reloc"
+registers = ["r9"]
+after_instruction = true
+
+# Crowd cap: addi r28,r31,24 (bytes 3B9F0018)
+[[midasm_hook]]
+address = 0x82365294
+name = "crackdown_crowd_reloc_check"
+registers = ["r28"]
+after_instruction = true
+
+# Crowd cap: addi r9,r11,11360 (bytes 392B2C60)
+[[midasm_hook]]
+address = 0x823653AC
+name = "crackdown_crowd_reloc"
+registers = ["r9"]
+after_instruction = true
+
+# Crowd cap: addi r10,r31,6024 (bytes 395F1788)
+[[midasm_hook]]
+address = 0x8236544C
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r24,r31,24 (bytes 3B1F0018)
+[[midasm_hook]]
+address = 0x82365574
+name = "crackdown_crowd_reloc_check"
+registers = ["r24"]
+after_instruction = true
+
+# Crowd cap: addi r10,r31,6024 (bytes 395F1788)
+[[midasm_hook]]
+address = 0x82365724
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r9,r11,11360 (bytes 392B2C60)
+[[midasm_hook]]
+address = 0x823657D8
+name = "crackdown_crowd_reloc"
+registers = ["r9"]
+after_instruction = true
+
+# Crowd cap: addi r10,r31,6024 (bytes 395F1788)
+[[midasm_hook]]
+address = 0x82365894
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r31,r28,9056 (bytes 3BFC2360)
+[[midasm_hook]]
+address = 0x8236486C
+name = "crackdown_crowd_reloc"
+registers = ["r31"]
+after_instruction = true
+
+# Crowd cap: addi r11,r11,12768 (bytes 396B31E0)
+[[midasm_hook]]
+address = 0x823648A0
+name = "crackdown_crowd_reloc"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: addi r31,r11,11360 (bytes 3BEB2C60)
+[[midasm_hook]]
+address = 0x82366A6C
+name = "crackdown_crowd_reloc"
+registers = ["r31"]
+after_instruction = true
+
+# Crowd cap: addi r10,r10,17372 (bytes 394A43DC)
+[[midasm_hook]]
+address = 0x82366B64
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r29,r11,17372 (bytes 3BAB43DC)
+[[midasm_hook]]
+address = 0x82366BA0
+name = "crackdown_crowd_reloc"
+registers = ["r29"]
+after_instruction = true
+
+# Crowd cap: addi r10,r10,11360 (bytes 394A2C60)
+[[midasm_hook]]
+address = 0x82366C30
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r9,r29,6024 (bytes 393D1788)
+[[midasm_hook]]
+address = 0x8237A000
+name = "crackdown_crowd_reloc"
+registers = ["r9"]
+after_instruction = true
+
+# Crowd cap: addi r5,r10,6024 (bytes 38AA1788)
+[[midasm_hook]]
+address = 0x8236C4E8
+name = "crackdown_crowd_reloc"
+registers = ["r5"]
+after_instruction = true
+
+# Crowd cap: addi r10,r29,6028 (bytes 395D178C)
+[[midasm_hook]]
+address = 0x8236B89C
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r29,6024 (bytes 395D1788)
+[[midasm_hook]]
+address = 0x8236B8B4
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r6,9056 (bytes 39462360)
+[[midasm_hook]]
+address = 0x82379224
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r6,9408 (bytes 394624C0)
+[[midasm_hook]]
+address = 0x823792C4
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r6,9760 (bytes 39462620)
+[[midasm_hook]]
+address = 0x82379364
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r6,10112 (bytes 39462780)
+[[midasm_hook]]
+address = 0x82379404
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r6,10464 (bytes 394628E0)
+[[midasm_hook]]
+address = 0x823794A4
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r10,17372 (bytes 394A43DC)
+[[midasm_hook]]
+address = 0x82365BC0
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r10,17372 (bytes 394A43DC)
+[[midasm_hook]]
+address = 0x82365C20
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r10,11360 (bytes 394A2C60)
+[[midasm_hook]]
+address = 0x82365D00
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r27,9056 (bytes 395B2360)
+[[midasm_hook]]
+address = 0x82364BA8
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: addi r10,r25,9056 (bytes 39592360)
+[[midasm_hook]]
+address = 0x82376B34
+name = "crackdown_crowd_reloc"
+registers = ["r10"]
+after_instruction = true
+
+# Crowd cap: cmpwi cr6,r11,1500 (bytes 2F0B05DC)
+[[midasm_hook]]
+address = 0x82365D4C
+name = "crackdown_crowd_cap_cmpw"
+registers = ["cr6", "r11", "xer"]
+after_instruction = true
+
+# Crowd cap: cmpwi cr6,r10,1500 (bytes 2F0A05DC)
+[[midasm_hook]]
+address = 0x8236679C
+name = "crackdown_crowd_cap_cmpw"
+registers = ["cr6", "r10", "xer"]
+after_instruction = true
+
+# Crowd cap: cmplwi cr6,r11,1500 (bytes 2B0B05DC)
+[[midasm_hook]]
+address = 0x82379554
+name = "crackdown_crowd_cap_cmplw"
+registers = ["cr6", "r11", "xer"]
+after_instruction = true
+
+# Crowd cap: li r11,1500 (bytes 396005DC)
+[[midasm_hook]]
+address = 0x823641A0
+name = "crackdown_crowd_cap_count"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: li r11,1500 (bytes 396005DC)
+[[midasm_hook]]
+address = 0x82364874
+name = "crackdown_crowd_cap_count"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: li r11,1499 (bytes 396005DB)
+[[midasm_hook]]
+address = 0x823651B4
+name = "crackdown_crowd_cap_last"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: li r11,1499 (bytes 396005DB)
+[[midasm_hook]]
+address = 0x823651E0
+name = "crackdown_crowd_cap_last"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: li r5,6000 (bytes 38A01770)
+[[midasm_hook]]
+address = 0x823640B8
+name = "crackdown_crowd_cap_bytes4"
+registers = ["r5"]
+after_instruction = true
+
+# Crowd cap: li r5,3000 (bytes 38A00BB8)
+[[midasm_hook]]
+address = 0x823640CC
+name = "crackdown_crowd_cap_bytes4"
+registers = ["r5"]
+after_instruction = true
+
+# Crowd cap: ori r5,r5,3712 (bytes 60A50E80)
+[[midasm_hook]]
+address = 0x823640E4
+name = "crackdown_crowd_cap_bytes352"
+registers = ["r5"]
+after_instruction = true
+
+# Crowd cap: li r5,6000 (bytes 38A01770)
+[[midasm_hook]]
+address = 0x8236411C
+name = "crackdown_crowd_cap_bytes4"
+registers = ["r5"]
+after_instruction = true
+
+# Crowd cap: li r5,6000 (bytes 38A01770)
+[[midasm_hook]]
+address = 0x82364130
+name = "crackdown_crowd_cap_bytes4"
+registers = ["r5"]
+after_instruction = true
+
+# Crowd cap: li r11,1500 (bytes 396005DC)
+[[midasm_hook]]
+address = 0x8236A870
+name = "crackdown_crowd_controller_cap"
+registers = ["r11"]
+after_instruction = true
+
+# Crowd cap: addi r31,r11,11360 (bytes 3BEB2C60)
+[[midasm_hook]]
+address = 0x8236E07C
+name = "crackdown_crowd_reloc"
+registers = ["r31"]
+after_instruction = true
+
+# Crowd cap: addi r30,r25,6024 (bytes 3BD91788)
+[[midasm_hook]]
+address = 0x82377710
+name = "crackdown_crowd_reloc"
+registers = ["r30"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82282384
+name = "crackdown_null_audio_release"
+registers = ["r3", "r4", "r31"]
+after_instruction = false
+jump_address_on_true = 0x82282388

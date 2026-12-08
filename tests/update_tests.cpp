@@ -485,8 +485,11 @@ void TestPackagingNames() {
   const std::string linux_package = ReadFile(root / "tools" / "package-linux.sh");
   const std::string launcher = ReadFile(std::filesystem::path(CRACKDOWN_SRC_DIR) / "launcher.cpp");
 
-  CHECK(config.find("https://api.github.com/repos/saulob/crackdown-xbox360-recompiled/releases/latest") !=
+  // The repository comes from the build (CRACKDOWN_UPDATE_REPO); an empty one turns the check off.
+  CHECK(config.find("\"https://api.github.com/repos/\" + std::string(kUpdateRepo) + \"/releases/latest\"") !=
         std::string::npos);
+  CHECK(cmake.find("CRACKDOWN_UPDATE_REPO=\"${CRACKDOWN_UPDATE_REPO}\"") != std::string::npos);
+  CHECK(launcher.find("if (UpdatesEnabled())") != std::string::npos);
   CHECK(config.find("Crackdown-v\" + version.CoreString() + \"-windows-x64.zip") != std::string::npos);
   CHECK(config.find("Crackdown-v\" + version.CoreString() + \"-windows-x64.sha256") != std::string::npos);
   CHECK(config.find("CrackdownRecompiled-v\" + version.CoreString() + \"-x86_64.AppImage") != std::string::npos);
@@ -497,8 +500,7 @@ void TestPackagingNames() {
   CHECK(config.find("Environment(\"CD_UPDATE_TEST\")") != std::string::npos);
   CHECK(config.find("#if defined(CRACKDOWN_UPDATE_TEST_OVERRIDES)") <
         config.find("Environment(\"CD_UPDATE_TEST\")"));
-  CHECK(config.find("config.download_url_prefix = kDownloadUrlPrefix;") != std::string::npos);
-  CHECK(config.find("\"https://github.com/saulob/crackdown-xbox360-recompiled/releases/download/\"") !=
+  CHECK(config.find("\"https://github.com/\" + std::string(kUpdateRepo) + \"/releases/download/\"") !=
         std::string::npos);
   CHECK(cmake.find("$<$<NOT:$<CONFIG:Release>>:CRACKDOWN_UPDATE_TEST_OVERRIDES>") != std::string::npos);
   CHECK(config.find("*value == \"1\"") != std::string::npos);

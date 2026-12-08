@@ -29,11 +29,12 @@ set aside as settings.toml.invalid and replaced automatically.
 
 Updates
 -------
-The launcher checks the project's GitHub releases once per start. When a newer
-release exists, an update banner appears in the header; nothing is installed
-until you choose UPDATE NOW and then RESTART TO UPDATE. The update replaces only
-the port's own program files. Game files, DLC, user_data, saves, settings, logs
-and caches are kept.
+Builds made with an update repository (CRACKDOWN_UPDATE_REPO) check its GitHub
+releases once per start. When a newer release exists, an update banner appears
+in the header; nothing is installed until you choose UPDATE NOW and then
+RESTART TO UPDATE. The update replaces only the port's own program files. Game
+files, DLC, user_data, saves, settings, logs and caches are kept. Builds without
+one (the co-op edition as shipped) never check for updates.
 
 Keys
 ----

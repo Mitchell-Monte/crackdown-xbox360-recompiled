@@ -12,3 +12,8 @@ includes = ["config/overrides.toml", "config/discovered-functions.toml"]
 # CRT setjmp/longjmp, reachable from the XEX entry point.
 setjmp_address = 0x82AC2330
 longjmp_address = 0x82AC1CA0
+# Codegen speed: registers and condition fields as C++ locals (see OPTIMIZATION_REPORT.md).
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true

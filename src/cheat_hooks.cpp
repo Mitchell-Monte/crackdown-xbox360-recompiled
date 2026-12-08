@@ -210,6 +210,10 @@ void KeepClip(PPCContext& ctx, uint8_t* base, Cheat cheat, GuestFunction origina
 
 bool Available() { return g_available.load(std::memory_order_relaxed); }
 
+void RefillCharacterWeapons(uint8_t* base, uint32_t character) {
+  if (Plausible(character)) RefillHeldWeapons(base, character);
+}
+
 uint32_t LocalPlayerCharacter(uint8_t* base) {
   const uint32_t controller = Load32(base, Layout().player_controller);
   if (!Plausible(controller)) {
@@ -254,6 +258,11 @@ void crackdown::hooks::DamageEntry(PPCContext& ctx, uint8_t* base, GuestFunction
   using namespace crackdown::cheats;
   const uint32_t character = ctx.r3.u32;
   if (ActsOn(base, Cheat::InfiniteHealth, character)) {
+    return;
+  }
+  // Test-only co-op god mode (crackdown_coop_godmode, set on BOTH copies): neither player takes damage. Both copies
+  // skip the same calls for the same two characters, so the simulation stays identical.
+  if (crackdown::CoopGodmode(base, character)) {
     return;
   }
   if (ActsOn(base, Cheat::NoFallDamage, character) &&

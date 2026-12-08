@@ -26,6 +26,55 @@ endif()
 # Release binaries must not carry the build machine's folders (__FILE__ in log calls).
 add_compile_options("$<$<CONFIG:Release>:-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.>")
 
+# Host ISA for crackdown.exe (host code and the recompiled guests). "v3": x86-64-v3 (AVX2, BMI1/2, LZCNT, MOVBE,
+# F16C) but without FMA, and no floating-point contraction, so every float result stays bit-identical to the SSE
+# build (co-op lockstep and physics depend on that). Empty: the SDK's SSE4.1 baseline.
+set(CRACKDOWN_ISA "$ENV{CRACKDOWN_ISA}" CACHE STRING "Host ISA level for crackdown.exe: empty (SSE4.1) or v3")
+if(CRACKDOWN_ISA STREQUAL "v3")
+    if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+        message(FATAL_ERROR "CRACKDOWN_ISA=v3 is x86-64 only")
+    endif()
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-march=x86-64-v3>" "$<$<COMPILE_LANGUAGE:C,CXX>:-mno-fma>"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>")
+elseif(NOT CRACKDOWN_ISA STREQUAL "")
+    message(FATAL_ERROR "CRACKDOWN_ISA must be empty or v3")
+endif()
+
+# GitHub "owner/name" whose releases the launcher's updater checks. Empty: no update check. This co-op build is a
+# fork, so it must never offer the upstream (non co-op) releases as an update.
+set(CRACKDOWN_UPDATE_REPO "$ENV{CRACKDOWN_UPDATE_REPO}" CACHE STRING "GitHub owner/name for launcher updates (empty: off)")
+if(NOT CRACKDOWN_UPDATE_REPO STREQUAL "" AND NOT CRACKDOWN_UPDATE_REPO MATCHES "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    message(FATAL_ERROR "CRACKDOWN_UPDATE_REPO must be owner/name")
+endif()
+
+# Profile-guided optimization (clang instrumentation). Set CRACKDOWN_PGO=generate (env or cache) for an instrumented
+# build that writes a .profraw while the game runs; merge with llvm-profdata, then CRACKDOWN_PGO=use and
+# CRACKDOWN_PGO_PROFILE=<file.profdata> for the optimized build. Empty: off.
+set(CRACKDOWN_PGO "$ENV{CRACKDOWN_PGO}" CACHE STRING "Profile-guided optimization: empty, generate or use")
+set(CRACKDOWN_PGO_PROFILE "$ENV{CRACKDOWN_PGO_PROFILE}" CACHE FILEPATH "Merged .profdata for CRACKDOWN_PGO=use")
+# A Release build with CRACKDOWN_PGO empty uses pgo/crackdown.profdata when it exists. That file stays local
+# (gitignored): it is made from the recompiled game code. Functions changed since it was made build without it.
+set(CRACKDOWN_PGO_LOCAL_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/pgo/crackdown.profdata")
+if(CRACKDOWN_PGO STREQUAL "" AND CMAKE_BUILD_TYPE STREQUAL "Release" AND EXISTS "${CRACKDOWN_PGO_LOCAL_PROFILE}")
+    set(CRACKDOWN_PGO use)
+    set(CRACKDOWN_PGO_PROFILE "${CRACKDOWN_PGO_LOCAL_PROFILE}")
+    message(STATUS "crackdown.exe PGO profile: ${CRACKDOWN_PGO_PROFILE}")
+endif()
+if(CRACKDOWN_PGO STREQUAL "generate")
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fprofile-instr-generate>")
+    add_compile_definitions(CRACKDOWN_PGO_GENERATE=1)
+    add_link_options(-fprofile-instr-generate)
+elseif(CRACKDOWN_PGO STREQUAL "use")
+    if(NOT EXISTS "${CRACKDOWN_PGO_PROFILE}")
+        message(FATAL_ERROR "CRACKDOWN_PGO=use needs CRACKDOWN_PGO_PROFILE (a merged .profdata)")
+    endif()
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fprofile-instr-use=${CRACKDOWN_PGO_PROFILE}>"
+        "$<$<COMPILE_LANGUAGE:CXX>:-Wno-profile-instr-unprofiled>"
+        "$<$<COMPILE_LANGUAGE:CXX>:-Wno-profile-instr-out-of-date>")
+elseif(NOT CRACKDOWN_PGO STREQUAL "")
+    message(FATAL_ERROR "CRACKDOWN_PGO must be empty, generate or use")
+endif()
+
 include(cmake/rexglue_pregenerated.cmake)
 
 # TRG Launcher: the third_party/trg-launcher submodule. A local checkout named by
@@ -185,6 +234,8 @@ get_directory_property(CRACKDOWN_TRG_VERSION DIRECTORY "${_trg_patched_dir}" DEF
 set(CRACKDOWN_SOURCES
     src/main.cpp
     src/achievements_input.cpp
+    src/bench.cpp
+    src/sampling_profiler.cpp
     src/achievements_overlay.cpp
     src/active_log.cpp
     src/aspect_render.cpp
@@ -202,6 +253,21 @@ set(CRACKDOWN_SOURCES
     src/content_install.cpp
     src/content_state.cpp
     src/crash_report.cpp
+    src/crowd_density.cpp
+    src/crowd_capacity.cpp
+    src/coop_resync.cpp
+    src/null_guards.cpp
+    src/gang_aggression.cpp
+    src/gang_heat_hud.cpp
+    src/debug_watch.cpp
+    src/harpoon_bolts.cpp
+    src/explosion_size.cpp
+    src/gpu_ring_size.cpp
+    src/vehicle_spawn_log.cpp
+    src/coop_ready_fix.cpp
+    src/net_error_log.cpp
+    src/checksum_diag.cpp
+    src/sync_diag.cpp
     src/crt_native.cpp
     src/dlc.cpp
     src/entity_registry.cpp
@@ -300,6 +366,7 @@ target_link_libraries(crackdown PRIVATE trg::launcher)
 target_compile_definitions(crackdown PRIVATE
     CRACKDOWN_PORT_VERSION="${PROJECT_VERSION}"
     CRACKDOWN_TRG_VERSION="${CRACKDOWN_TRG_VERSION}"
+    CRACKDOWN_UPDATE_REPO="${CRACKDOWN_UPDATE_REPO}"
     # CD_UPDATE_TEST* environment overrides for manual updater testing; release packages are built as Release.
     $<$<NOT:$<CONFIG:Release>>:CRACKDOWN_UPDATE_TEST_OVERRIDES>)
 

@@ -39,6 +39,11 @@ REXCVAR_DEFINE_BOOL(crackdown_show_render_resolution, false, "Crackdown",
                     "Show the render resolution in the window title");
 REXCVAR_DEFINE_BOOL(crackdown_show_frame_counter, false, "Crackdown",
                     "Show the frame rate in the corner (F2 toggles it while playing)");
+REXCVAR_DEFINE_BOOL(crackdown_show_gang_stars, true, "Crackdown",
+                    "Show gang heat as 0-5 stars under the HUD's hunt warning");
+REXCVAR_DEFINE_BOOL(crackdown_agency_heat, true, "Crackdown",
+                    "Agency heat: civilian and Peacekeeper kills anger the Agency, whose Peacekeeper squads hunt you "
+                    "from 3 stars, better armed as the stars go up (blue stars)");
 REXCVAR_DEFINE_BOOL(crackdown_msaa_compatibility, false, "Crackdown",
                     "Draw the game's 2x MSAA render targets with 4x MSAA, for GPUs or drivers whose native 2x "
                     "MSAA misrenders (sets native_2x_msaa)");
@@ -62,6 +67,8 @@ REXCVAR_DEFINE_BOOL(cheat_no_fall_damage, false, "Crackdown", "No Fall Damage ch
 REXCVAR_DEFINE_BOOL(cheat_infinite_ammo, false, "Crackdown", "Infinite Ammo cheat");
 REXCVAR_DEFINE_BOOL(cheat_infinite_vehicle_health, false, "Crackdown", "Infinite Vehicle Health cheat");
 REXCVAR_DEFINE_INT32(cheat_vehicle_speed, 0, "Crackdown", "Vehicle Speed cheat: 0 (Off), 2, 4 or 6");
+REXCVAR_DEFINE_INT32(crackdown_controller, -1, "Crackdown",
+                     "Controller this copy listens to: -1 any, else 0-3 in connection order (co-op on one PC)");
 REXCVAR_DEFINE_INT32(cheat_agility_orbs_on_map, 0, "Crackdown",
                      "Uncollected agility orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
 REXCVAR_DEFINE_INT32(cheat_hidden_orbs_on_map, 0, "Crackdown",
@@ -92,6 +99,7 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "resolution_scale",
       "internal_render_scale",
       "swap_post_effect",
+      "present_effect",
       "crackdown_msaa_compatibility",
       "crackdown_detailed_logging",
       "anisotropic_override",
@@ -104,8 +112,16 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "cheat_infinite_ammo",
       "cheat_infinite_vehicle_health",
       "cheat_vehicle_speed",
+      "crackdown_controller",
       "cheat_agility_orbs_on_map",
       "cheat_hidden_orbs_on_map",
+      "crackdown_crowd_density",
+      "crackdown_crowd_cap",
+      "crackdown_traffic_density",
+      "crackdown_explosion_size",
+      "crackdown_gang_aggression",
+      "crackdown_show_gang_stars",
+      "crackdown_agency_heat",
   };
   for (const KeyboardAction& action : kKeyboardActions) {
     keys.emplace_back(action.key);

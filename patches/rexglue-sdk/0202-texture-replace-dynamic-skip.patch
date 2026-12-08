@@ -1,0 +1,109 @@
+diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
+--- a/src/graphics/pipeline/texture/cache.cpp
++++ b/src/graphics/pipeline/texture/cache.cpp
+@@ -11,6 +11,8 @@
+ 
+ #include <algorithm>
+ #include <cstdint>
++#include <atomic>
++#include <chrono>
+ #include <mutex>
+ #include <utility>
+ 
+@@ -188,6 +190,62 @@ struct ReplacementPack {
+   std::unordered_set<uint64_t> hashes;
+ };
+ 
++// The replacement lookup hashes the whole texture on every load, which cost a sixth of the GPU command thread
++// downtown: textures are reloaded constantly (the memory watch on their pages fires on nearby writes) with the same
++// content, or are dynamic (render-to-texture, movies, CPU-updated). Per location (the full texture key, as
++// texture_dump counts versions) that is not using a replacement:
++// - the same unmatched content kRepeatLoads times in a row, or kDynamicVersions different unmatched contents within
++//   kDynamicWindow, skips hashing for kSkip; the next load after that hashes again.
++// A location showing a replacement is always hashed, so a replacement never outlives its content. The cost of a skip
++// is that a slot reused for a pack texture inside the window shows the original for up to kSkip.
++struct ReplacementLocation {
++  uint64_t last_hash = 0;
++  uint32_t repeats = 0;
++  uint32_t versions = 0;
++  std::chrono::steady_clock::time_point window_start;
++  std::chrono::steady_clock::time_point skip_until;
++};
++constexpr uint32_t kRepeatLoads = 3;
++constexpr uint32_t kDynamicVersions = 4;
++constexpr auto kDynamicWindow = std::chrono::seconds(1);
++constexpr auto kSkip = std::chrono::seconds(2);
++std::mutex g_replacement_locations_mutex;
++std::unordered_map<uint64_t, ReplacementLocation> g_replacement_locations;
++std::atomic<uint64_t> g_replacement_hashed{0}, g_replacement_skipped{0};
++
++bool ReplacementLocationSkipped(uint64_t location) {
++  std::lock_guard<std::mutex> lock(g_replacement_locations_mutex);
++  auto it = g_replacement_locations.find(location);
++  return it != g_replacement_locations.end() && std::chrono::steady_clock::now() < it->second.skip_until;
++}
++
++void NoteReplacementLoad(uint64_t location, uint64_t hash, bool matched) {
++  const auto now = std::chrono::steady_clock::now();
++  std::lock_guard<std::mutex> lock(g_replacement_locations_mutex);
++  if (matched) {
++    g_replacement_locations.erase(location);
++    return;
++  }
++  ReplacementLocation& l = g_replacement_locations[location];
++  if (l.last_hash == hash) {
++    if (++l.repeats >= kRepeatLoads) {
++      l.repeats = 0;
++      l.skip_until = now + kSkip;
++    }
++    return;
++  }
++  l.last_hash = hash;
++  l.repeats = 1;
++  if (l.versions == 0 || now - l.window_start > kDynamicWindow) {
++    l.versions = 0;
++    l.window_start = now;
++  }
++  if (++l.versions >= kDynamicVersions) {
++    l.versions = 0;
++    l.skip_until = now + kSkip;
++  }
++}
++
+ ReplacementPack& GetReplacementPack() {
+   static ReplacementPack pack;
+   std::call_once(pack.scanned, [] {
+@@ -676,11 +734,29 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+     if (REXCVAR_GET(texture_replace)) {
+       ReplacementPack& pack = GetReplacementPack();
+       bool changed;
++      const uint64_t location = XXH3_64bits(&texture_key, sizeof(texture_key));
+       const uint64_t hash =
+-          pack.hashes.empty() ? 0
+-                              : TextureContentHash(shared_memory().guest_memory(), texture_key,
+-                                                   texture.GetGuestBaseSize(),
+-                                                   texture.GetGuestMipsSize());
++          pack.hashes.empty() || ReplacementLocationSkipped(location)
++              ? 0
++              : TextureContentHash(shared_memory().guest_memory(), texture_key,
++                                   texture.GetGuestBaseSize(), texture.GetGuestMipsSize());
++      if (hash) {
++        NoteReplacementLoad(location, hash, pack.hashes.count(hash) != 0);
++        ++g_replacement_hashed;
++      } else if (!pack.hashes.empty()) {
++        ++g_replacement_skipped;
++      }
++      {
++        static std::atomic<int64_t> last_report{0};
++        const int64_t now_s = std::chrono::duration_cast<std::chrono::seconds>(
++                                  std::chrono::steady_clock::now().time_since_epoch())
++                                  .count();
++        int64_t prev = last_report.load(std::memory_order_relaxed);
++        if (now_s - prev >= 30 && last_report.compare_exchange_strong(prev, now_s)) {
++          REXGPU_INFO("texture_replace: {} loads hashed, {} skipped (unchanged or dynamic) so far",
++                      g_replacement_hashed.load(), g_replacement_skipped.load());
++        }
++      }
+       if (hash && pack.hashes.count(hash)) {
+         const std::filesystem::path dds = pack.dir / fmt::format("{:016X}.dds", hash);
+         changed = UpdateTextureReplacement(

@@ -25,14 +25,16 @@ void SkipNullAudioObject(uint8_t* base, uint32_t out_flag, uint32_t slot) {
 
 }  // namespace
 
-// Other callers of the handle release keep the original call.
-void crackdown::hooks::AudioReleaseHandle(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  if (!ctx.r3.u32 && uint32_t(ctx.lr) == crackdown::Layout().null_audio_return) {
-    SkipNullAudioObject(base, ctx.r4.u32, ctx.r31.u32);
-    ctx.r3.u64 = 0;
-    return;
-  }
-  original(ctx, base);
+// Codegen hook at the one teardown call of the handle release that can pass a null handle (r3 = handle, r4 = the
+// out byte, r31 = the slot): a null handle takes the no-release path here and the call is skipped (jump past it with
+// r3 = 0). A call-site hook rather than a wrapper of the release itself, because r31 is the caller's register and is
+// not in ctx once non-volatile registers are generated as locals.
+bool crackdown_null_audio_release(PPCRegister& handle, PPCRegister& out_flag, PPCRegister& slot) {
+  if (handle.u32 != 0) return false;
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  SkipNullAudioObject(base, out_flag.u32, slot.u32);
+  handle.u64 = 0;
+  return true;
 }
 
 // Codegen hook at the spin of the XAudio rendezvous, also polled by the host rendezvous in audio_guest_sync.cpp. The audio workers wait there for each other without a kernel wait, so one whose partner

@@ -1,18 +1,77 @@
 <div align="center">
 
-# Crackdown - PC Port
+# Crackdown PC Port - Co-op Edition
 
-### Crackdown for Xbox 360, running natively on Windows, and experimentally on Linux and Steam Deck, through static recompilation, with the TRG launcher and modern PC options
+### Two-player local co-op on one PC, a much busier city, and bigger explosions, for the native Crackdown PC port
 
-[![Latest release](https://img.shields.io/github/v/release/saulob/crackdown-xbox360-recompiled?style=for-the-badge&label=release&color=40a6f2&labelColor=07101f&include_prereleases&cacheSeconds=300)](https://github.com/saulob/crackdown-xbox360-recompiled/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/saulob/crackdown-xbox360-recompiled/total.svg?style=for-the-badge&color=1565c0&labelColor=07101f&cacheSeconds=300)](https://github.com/saulob/crackdown-xbox360-recompiled/releases)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20experimental%20%7C%20Steam%20Deck%20experimental-00acc1?style=for-the-badge&labelColor=07101f)
-
-<sub>The original Xbox 360 game code, statically recompiled to native PC code with the <a href="https://github.com/rexglue/rexglue-sdk">ReXGlue SDK</a>. <b>No game files included</b>: bring your own Crackdown disc.</sub>
+<sub>An unofficial fan fork of <a href="https://github.com/saulob/crackdown-xbox360-recompiled">saulob's Crackdown PC port</a>, built with the <a href="https://github.com/rexglue/rexglue-sdk">ReXGlue SDK</a>. <b>No game files included</b>: bring your own Crackdown disc. Not affiliated with or endorsed by Microsoft or Realtime Worlds.</sub>
 
 </div>
 
-<img width="2133" height="1147" alt="2026-10-16_23-35" src="https://github.com/user-attachments/assets/b5b7f3d7-1a8d-419c-8339-43b244cda1e2" />
+## What this fork adds
+
+- **Local co-op on one PC.** Two copies of the game run side by side, linked by an emulated System Link connection
+  inside the PC. Each player gets a controller and either their own monitor or half of one (split screen). The
+  campaign's co-op mode works as on two consoles.
+- **Desync fixes for co-op.** The two games stay in lockstep: a fixed console step in co-op, a fix for a stall when a
+  player flickered "not ready", and an authority resync where each game owns its own player and corrects the other
+  game's copy every tick. Hour-long tests at the highest settings finished with no desync errors.
+- **Up to 255 cars.** The game normally holds 32 vehicles. The vehicle pools, car-part pools and the traffic
+  targets are raised so the city can hold 255 vehicles with about 190 driving at once. 255 is the game's hard
+  ceiling: it counts parked cars in a byte, so 256 wraps to 0. Cars stay alive out to 150 m instead of 100 m.
+- **Bigger GPU command ring.** The game's 7 MB Direct3D command ring filled up in busy streets and froze the frame
+  for about 60 ms. It can be raised to 28 MB, which removes those freezes.
+- **Crowds up to 6000 pedestrians** (density up to 2000%), **traffic up to 1000%**, and an **explosion size**
+  slider from 50% to "Nuclear".
+- **Gang heat** (on by default): a 5-star heat level for the gangs and the Agency, gang cars that chase and drive
+  aggressively, and Agency SUVs and APCs at high heat. `crackdown_agency_heat = false` and
+  `crackdown_gang_ram = false` in `user_data/settings.toml` turn the Agency heat and the car chases off, and
+  `crackdown_gang_aggression` (100 = original, up to 1000) makes gangs hunt you sooner and longer. Set both
+  copies the same.
+- **Co-op launchers:** `Start Co-op.bat`, `Start Split Screen.bat`, `Start Solo.bat` and a `Co-op Settings`
+  window for players, screen, pedestrians, traffic, most cars, explosions and HD textures. World settings always
+  go to both players together, because the two games must match.
+
+Everything in the original port below still applies.
+
+## Co-op quick start (Windows)
+
+1. Download `Crackdown-Coop-<version>.zip` from this repository's Releases page and extract it to a folder you can
+   write to, on an internal SSD if you can.
+2. Run `A\crackdown.exe`, choose **Install from disc image...** with your own Crackdown disc image and wait for
+   **Ready to play**. Then open the **DLC** page and install your own **Title Update 6** package (and any DLC you
+   have). Title Update 6 is required: the co-op fixes and the bigger city are built for it. Close the game.
+3. Run `Setup Co-op.bat`. It makes Player 2's copy (`B`) from `A`, with A's Title Update 6 and DLC. B links to A's
+   game files, so it takes little extra space.
+4. Run `Co-op Settings.bat` to pick your options, then **Save and start**.
+5. In game: **Campaign > Play Now - Co-op > System Link**. Player 1 hosts, Player 2 joins, then Player 1 starts.
+
+`HOW TO PLAY.txt` in the zip has the details. A strong CPU helps at 255 cars, because each player's copy runs the
+whole city.
+
+## Credits for this fork
+
+- **[saulob](https://github.com/saulob)**: the [Crackdown PC port](https://github.com/saulob/crackdown-xbox360-recompiled)
+  this fork is built on, and nearly all of its features (launcher, graphics, frame rate fixes, keyboard and mouse,
+  achievements and more). Contributors to that project, including dyllanm.
+- **[ReXGlue SDK](https://github.com/rexglue/rexglue-sdk)**: the static recompiler and runtime (BSD 3-Clause), itself
+  derived in part from the **[Xenia](https://github.com/xenia-project/xenia)** Xbox 360 emulator.
+- **[Unowa001/crackdown-recomp](https://github.com/Unowa001/crackdown-recomp)**: the once-per-step vehicle fix and
+  other work credited in `packaging/licenses/THIRD-PARTY-LICENSES.txt`.
+- **[TRG Launcher](https://github.com/TekRantGaming/trg-launcher)** by TekRantGaming: the launcher interface.
+- **[cranebeaker/coop-anything](https://github.com/cranebeaker/coop-anything)**: the playbook used for the co-op
+  work.
+- **AMD FidelityFX SDK**, **SDL3**, **Dear ImGui**, **{fmt}**, **spdlog**, **toml++**, **xxHash**, **FFmpeg**,
+  **miniz** and the other libraries listed with their licenses in `packaging/licenses`.
+- Crackdown is by Realtime Worlds, published by Microsoft Game Studios (2007). All game code, art, audio and
+  trademarks belong to their owners. This project contains none of the game's files: you need your own disc.
+
+---
+
+# The original port
+
+<sub>The rest of this README is the original port's documentation. Download links in it point to the original
+project, which has no co-op.</sub>
 
 
 Crackdown Recompiled is a native PC recompilation of Crackdown for Xbox 360, with enhanced graphics, high frame rates, modern display support, keyboard and mouse support, a full launcher, offline achievements, language selection, and native Windows support plus experimental Linux / Steam Deck support.

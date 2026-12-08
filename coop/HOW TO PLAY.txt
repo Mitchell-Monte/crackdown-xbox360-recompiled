@@ -1,0 +1,54 @@
+CRACKDOWN CO-OP - HOW TO PLAY
+=============================
+
+First time
+  1. Run A\crackdown.exe. In its launcher pick "Install from disc image..." (your own Crackdown disc image) and let it
+     finish. Then, on the launcher's DLC page, install your Title Update 6 package (required: the co-op fixes and
+     the bigger city only work with Title Update 6). Install any DLC you have there too, then close the game.
+  2. Run Setup Co-op.bat. It makes Player 2's copy (B) from A, with A's Title Update 6 and DLC; B shares A's game
+     files, so it takes little extra space.
+  3. Run Start Co-op.bat (or Co-op Settings.bat to pick options first).
+
+Start
+  Start Solo.bat          1 player, on Player 1's monitor, controller 1.
+  Start Co-op.bat         2 players. Uses the screen picked in Co-op Settings (two monitors or split screen).
+  Start Split Screen.bat  2 players on one monitor: Player 1 on the top half, Player 2 on the bottom half.
+  Relaunch Co-op.bat      Closes both games and starts co-op again.
+  Co-op Settings.bat      Every setting, in three tabs (below). "Save and start" launches.
+
+Co-op Settings
+  Game      Pedestrians, pedestrian limit, traffic, most cars, explosions, gang aggression, Agency heat,
+            gang heat stars, skip intro.
+  Screen    Players, two monitors or split screen, each player's monitor, fullscreen or a window
+            (1280x720 up to 2560x1440), frame rate for 1 player, FPS in the title, frame counter.
+  Graphics  Render resolution (1x to 4x the original 720p), upscaling (Bilinear, AMD FSR 1 or AMD CAS),
+            anti-aliasing (FXAA), internal render, multisampling, texture filtering, VSync, letterbox or
+            stretch, HD textures.
+  Both players always get the same Game and Graphics settings.
+  Upscaling: AMD FSR 1 makes the picture noticeably sharper for almost no cost. Try it before raising Render
+  resolution: both players' games draw at once, so 2x needs a strong GPU and 3x/4x a very strong one.
+  Fullscreen fits the picture to the monitor's shape (16:9, 16:10, 21:9 or 32:9), so wide monitors are filled.
+  The game's own launcher has the same options, but Start Co-op uses the screen choices in Co-op Settings.
+
+Joining up (2 players)
+  Campaign > Play Now - Co-op > System Link.
+  Player 1 picks "Host a game", Player 2 picks "Join another player", then Player 1 starts.
+
+Controls
+  Player 1 = controller 1 (keyboard and mouse work too). Player 2 = controller 2.
+
+Notes
+  - Pedestrians, traffic, most cars, explosions and the pedestrian limit always go to both players at the same values.
+  - Split screen: each half gets a wide 32:9 picture. Both games play sound.
+  - "Co-op error code 3" just means the other player's game closed.
+  - Stutter in big crowds: keep the game (and the HD texture pack) on an internal SSD. An external USB hard drive
+    can't stream the city fast enough at high pedestrian/traffic levels. The first visit to an area also hitches
+    while its shaders are built; that goes away once they're cached.
+  - Most cars: 32 is the original game. 64 and 128 are well tested; 255 (about 190 driving) needs a strong CPU,
+    because each player's game runs the whole city. Raise Traffic too, or the extra cars stay parked.
+    255 is the game's hard limit.
+
+Credits
+  Built on the Crackdown PC port (saulob/crackdown-xbox360-recompiled) and the ReXGlue recompiler. The once-per-step
+  vehicle fix comes from Unowa001/crackdown-recomp. Licenses are in A\licenses and A\LICENSE.
+  You need your own copy of Crackdown for Xbox 360; no game files are included.

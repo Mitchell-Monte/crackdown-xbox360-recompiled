@@ -31,6 +31,7 @@
 #include "cheat_menu_key.h"
 #include "cheat_menu_overlay.h"
 #include "frame_counter.h"
+#include "gang_heat.h"
 #include "frame_rate.h"
 #include "content_state.h"
 #include "game_files.h"
@@ -49,6 +50,7 @@
 #include "orb_map.h"
 #include "platform.h"
 #include "session_log.h"
+#include "pinned_controller.h"
 #include "settings.h"
 #include "skip_intro.h"
 #include "startup_selection.h"
@@ -266,8 +268,16 @@ class CrackdownApp : public rex::ReXApp {
                                      crackdown::LanguageFor(REXCVAR_GET(crackdown_language)).key);
       // Crackdown has no local split screen and polls user 0 (XUSER_INDEX_ANY is pinned there), so every pad drives
       // user 0 instead of the default one-pad-per-user slots.
+      // With crackdown_controller set, only that pad drives this copy, so two copies on one PC (System Link
+      // co-op) each take their own controller.
       if (auto* input = static_cast<rex::input::InputSystem*>(runtime()->input_system())) {
-        input->SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>());
+        const int pad = REXCVAR_GET(crackdown_controller);
+        if (pad >= 0 && pad < 4) {
+          input->SetDeviceAssignment(std::make_unique<crackdown::PinnedControllerAssignment>(uint32_t(pad)));
+          REXLOG_INFO("Controller: only controller {} (connection order) drives this copy", pad + 1);
+        } else {
+          input->SetDeviceAssignment(std::make_unique<rex::input::SharedAssignment>());
+        }
       }
     }
     if (window()) {
@@ -288,6 +298,7 @@ class CrackdownApp : public rex::ReXApp {
     if (imgui_drawer()) {
       crackdown::CreateFrameCounter(imgui_drawer());
       crackdown::orb_map::CreateOverlay(imgui_drawer());
+      crackdown::CreateGangHeatHud(imgui_drawer());
       CreateCursorSync(imgui_drawer());
     }
     game_settings_.MarkRuntimeBuilt();

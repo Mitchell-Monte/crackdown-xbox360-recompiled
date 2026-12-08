@@ -15,9 +15,11 @@
 namespace crackdown {
 namespace {
 
-constexpr const char* kReleasesUrl =
-    "https://api.github.com/repos/saulob/crackdown-xbox360-recompiled/releases/latest";
-constexpr const char* kDownloadUrlPrefix = "https://github.com/saulob/crackdown-xbox360-recompiled/releases/download/";
+#ifndef CRACKDOWN_UPDATE_REPO
+#define CRACKDOWN_UPDATE_REPO ""
+#endif
+// Set at build time (CMake CRACKDOWN_UPDATE_REPO, "owner/name"); empty turns the update check off.
+constexpr std::string_view kUpdateRepo = CRACKDOWN_UPDATE_REPO;
 
 #if defined(CRACKDOWN_UPDATE_TEST_OVERRIDES)
 std::optional<std::string> Environment(const char* name) {
@@ -68,14 +70,18 @@ std::vector<std::string> RestartArguments() {
 
 }  // namespace
 
+bool UpdatesEnabled() {
+  return !kUpdateRepo.empty();
+}
+
 trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_dir) {
   using trg::update::SemanticVersion;
   using trg::update::UpdatePackageKind;
 
   trg::update::UpdateConfig config;
   config.current_version = CRACKDOWN_PORT_VERSION;
-  config.releases_url = kReleasesUrl;
-  config.download_url_prefix = kDownloadUrlPrefix;
+  config.releases_url = "https://api.github.com/repos/" + std::string(kUpdateRepo) + "/releases/latest";
+  config.download_url_prefix = "https://github.com/" + std::string(kUpdateRepo) + "/releases/download/";
   config.user_agent = std::string("Crackdown-Updater/") + CRACKDOWN_PORT_VERSION;
   config.install_dir = install_dir;
   config.restart_arguments = RestartArguments();

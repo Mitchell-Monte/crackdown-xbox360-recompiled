@@ -81,8 +81,19 @@ crackdown::FrameStep ConsolePacedStep(int rate, double interval) {
   return crackdown::StepFromSeconds(g_console_clock.Take(interval, 1.0 / rate).seconds);
 }
 
-// Set by the launcher before the title starts.
+// True while a co-op (System Link) session exists. Crackdown's co-op is lockstep: cSyncManager
+// records one sync entry per update and waits for the entry for frame (counter - delay) from both
+// consoles, where the counter is the logical tick at timing+16. Any host-side retiming breaks that:
+// a catch-up tick skips a frame number nobody ever records (both sides then wait forever and show
+// "The other player's system is not responding"), and a measured, per-machine step makes the two
+// simulations diverge. So during a session the title runs exactly as on the console.
+std::atomic<bool> g_lockstep{false};
+
+// Set by the launcher before the title starts; a co-op session always uses the console's 30 FPS.
 int FrameRate() {
+  if (g_lockstep.load(std::memory_order_relaxed)) {
+    return crackdown::kOriginalFrameRate;
+  }
   return crackdown::NormalizeFrameRate(REXCVAR_GET(crackdown_frame_rate));
 }
 
@@ -185,6 +196,10 @@ void BeginFrame(int rate) {
     const crackdown::FramePacer::Frame frame = g_pacer.Next(rate, now);
     WaitUntil(frame.release_ns);
     g_step = frame.step;
+  } else if (g_lockstep.load(std::memory_order_relaxed)) {
+    // Lockstep: the console's exact step every update, whatever the measured interval.
+    g_console_last_ns = now;
+    g_step = crackdown::FixedFrameStep(crackdown::kOriginalFrameRate);
   } else {
     const double interval = g_console_last_ns ? double(now - g_console_last_ns) * 1e-9 : 0.0;
     g_console_last_ns = now;
@@ -200,6 +215,13 @@ void BeginFrame(int rate) {
 // that up to the compensated step so a missed frame's extra elapsed time still reaches it, without double-counting
 // what the original already added. The fraction never goes negative: a tick already granted is never clawed back.
 void SyncLogicalTick(uint8_t* base, uint32_t timing, uint32_t applied) {
+  if (g_lockstep.load(std::memory_order_relaxed)) {
+    // Lockstep: the title's own fixed-step mode (restored in FrameLoop) advances the tick exactly
+    // once per simulation step, which is what cSyncManager counts. Adding ticks here, for elapsed
+    // time or per update, makes the counter run ahead of the frames actually recorded.
+    g_logical_tick_fraction = 0.0;
+    return;
+  }
   g_logical_tick_fraction = std::max(0.0, g_logical_tick_fraction + g_step.original_steps - double(applied));
   if (const uint32_t whole = crackdown::TakeWhole(g_logical_tick_fraction)) {
     StoreBE32(base, timing + kLogicalTickOffset, LoadBE32(base, timing + kLogicalTickOffset) + whole);
@@ -226,24 +248,57 @@ void LogFrameRate(int rate) {
 
 }  // namespace
 
+namespace crackdown {
+void CrowdFrameBarrier();
+void HarpoonBoltSoloStep(PPCContext& ctx, uint8_t* base);  // harpoon_bolts.cpp
+void CrowdTrace(const char* what);
+float CrowdDeltaScale();
+void BenchFrame(double work_ms);
+void StallFrameCheck(uint8_t* base);
+}
+
 // One main-loop frame. It reads the fixed-step byte for the frame time, the frame limiter and the logical tick.
 void crackdown::hooks::FrameLoop(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  const bool lockstep = LoadBE32(base, crackdown::Layout().coop_session) != 0;
+  if (lockstep != g_lockstep.exchange(lockstep, std::memory_order_relaxed)) {
+    REXLOG_INFO("Co-op session {}: {}", lockstep ? "started" : "ended",
+                lockstep ? "console timing (30 FPS, fixed step) for lockstep sync" : "frame rate setting restored");
+    g_logical_tick_fraction = 0.0;
+  }
   const int rate = FrameRate();
   LogFrameRate(rate);
   BeginFrame(rate);
-  if (HighFrameRate(rate)) {
+  if (lockstep) crackdown::CrowdFrameBarrier();
+  crackdown::CrowdTrace("frame");
+  crackdown::StallFrameCheck(base);
+  if (lockstep) {
+    // Console timing: the title's fixed-step mode (it then advances the tick itself, once per
+    // step) and its own 30 FPS limiter. A timing object replaced mid-session starts fixed anyway.
+    if (const uint32_t timing = LoadBE32(base, crackdown::Layout().timing_object)) {
+      *GuestByte(base, timing + kFixedStepOffset) = 1;
+    }
+    const uint32_t limiter = crackdown::LimiterFrameRateFor(crackdown::kOriginalFrameRate);
+    if (LoadBE32(base, crackdown::Layout().limiter_frame_rate) != limiter) {
+      StoreBE32(base, crackdown::Layout().limiter_frame_rate, limiter);
+    }
+  } else if (HighFrameRate(rate)) {
     SelectVariableStep(base, rate);
   }
   crackdown::UpdateButtonGlyphs(base);
   crackdown::NoteGuestFrame();
+  const int64_t body_start = NowNs();
   original(ctx, base);
+  crackdown::BenchFrame(double(NowNs() - body_start) * 1e-6);
 }
 
 // The simulation update. Its only caller passes 1/30 s times the time scale; g_step.original_steps is exactly 1.0
 // on an on-time frame at every rate, so this is a no-op multiply unless a frame ran long or short of its target.
 void crackdown::hooks::SimulationUpdate(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   ctx.f1.f64 = double(float(ctx.f1.f64 * g_step.original_steps));
+  crackdown::CrowdTrace("sim+");
+  crackdown::HarpoonBoltSoloStep(ctx, base);
   original(ctx, base);
+  crackdown::CrowdTrace("sim-");
 }
 
 // The frame delta getter. With the fixed step on (30), the original always returns timescale/30, the same value
@@ -252,7 +307,7 @@ void crackdown::hooks::SimulationUpdate(PPCContext& ctx, uint8_t* base, GuestFun
 // is a float, 1.0 unless the game scales time.
 void crackdown::hooks::FrameDelta(PPCContext& ctx, uint8_t* base) {
   ctx.f1.f64 = double(LoadBEFloat(base, crackdown::Layout().time_scale) *
-                      std::bit_cast<float>(g_step_bits.load(std::memory_order_relaxed)));
+                      std::bit_cast<float>(g_step_bits.load(std::memory_order_relaxed)) * crackdown::CrowdDeltaScale());
 }
 
 void crackdown::hooks::TimingUpdate(PPCContext& ctx, uint8_t* base, GuestFunction original) {

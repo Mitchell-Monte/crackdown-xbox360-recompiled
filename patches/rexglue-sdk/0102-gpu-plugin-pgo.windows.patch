@@ -4,7 +4,7 @@ it with. tools\rexruntime-patch.ps1 sets it to patches\rexglue-sdk-pgo\rexgpu-xe
 diff --git a/src/graphics/CMakeLists.txt b/src/graphics/CMakeLists.txt
 --- a/src/graphics/CMakeLists.txt
 +++ b/src/graphics/CMakeLists.txt
-@@ -120,6 +120,18 @@
+@@ -120,6 +120,28 @@
      target_link_options(rexgpu-xenos PRIVATE $<$<CONFIG:Release>:-flto=thin> $<$<CONFIG:Release>:LINKER:/opt:lldlto=3>)
  endif()
 
@@ -18,6 +18,16 @@ diff --git a/src/graphics/CMakeLists.txt b/src/graphics/CMakeLists.txt
 +        $<$<CONFIG:Release>:-Wno-profile-instr-out-of-date>
 +        $<$<CONFIG:Release>:-Wno-profile-instr-missing>)
 +    target_link_options(rexgpu-xenos PRIVATE $<$<CONFIG:Release>:-fprofile-use=${REXGPU_PGO_USE}>)
++endif()
++# Training build: REXGPU_PGO_GENERATE instruments the plugin (Release) and exports rexgpu_pgo_flush(), which writes
++# the profile (LLVM_PROFILE_FILE) for a host that leaves without a normal process exit.
++option(REXGPU_PGO_GENERATE "Instrument the GPU plugin for profile-guided optimization (Release)" OFF)
++if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND REXGPU_PGO_GENERATE)
++    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rexgpu_pgo_flush.cpp"
++        "extern \"C\" int __llvm_profile_write_file(void);\nextern \"C\" __declspec(dllexport) int rexgpu_pgo_flush(void) { return __llvm_profile_write_file(); }\n")
++    target_sources(rexgpu-xenos PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/rexgpu_pgo_flush.cpp")
++    target_compile_options(rexgpu-xenos PRIVATE $<$<CONFIG:Release>:-fprofile-instr-generate>)
++    target_link_options(rexgpu-xenos PRIVATE $<$<CONFIG:Release>:-fprofile-instr-generate>)
 +endif()
 +
  rex_target_pch(rexgpu-xenos

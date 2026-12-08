@@ -5,6 +5,7 @@
 /build-release/
 /dist/
 /out/
+/pgo/
 
 # Downloaded ReXGlue SDK
 /tools/rexglue/

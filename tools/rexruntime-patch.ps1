@@ -3,13 +3,18 @@
 
 $RexglueRuntimePlatform = 'windows'
 $RexglueRuntimePreset = 'win-amd64'
-$RexglueRuntimeBuildFlags = '-march=x86-64-v2'
+# CRACKDOWN_ISA=v3 (env): x86-64-v3 (AVX2, BMI, LZCNT, MOVBE) without FMA or contraction, as CMakeLists.txt does for crackdown.exe.
+$RexglueRuntimeBuildFlags = if ($env:CRACKDOWN_ISA -eq 'v3') { '-march=x86-64-v3 -mno-fma -ffp-contract=off' } else { '-march=x86-64-v2' }
 $RexglueRuntimeTargets = @('rexruntime', 'rexgpu-xenos')
+# AMD FidelityFX (FSR/CAS output upscaling, cvar present_effect): configure fetches AMD's FidelityFX SDK (rexglue fork).
+$RexglueRuntimeCMakeOptions = @('-DREXGLUE_ENABLE_FIDELITYFX=ON', '-Wno-dev')
 $RexglueRuntimeStampName = 'rexruntime-patch.txt'
 
 # Profile-guided optimization of the GPU plugin in Release (patch 0102): the profile in patches\rexglue-sdk-pgo is used
 # when it exists (see docs\build-workflow.md).
 function Get-RexglueRuntimePgo([string]$Root) {
+    # CRACKDOWN_GPU_PGO=generate (env): build the instrumented GPU plugin that records a new profile.
+    if ($env:CRACKDOWN_GPU_PGO -eq 'generate') { return @{ Mode = 'generate'; Profile = ''; Generate = $true } }
     $profileFile = Join-Path $Root 'patches\rexglue-sdk-pgo\rexgpu-xenos.profdata'
     if (Test-Path -LiteralPath $profileFile -PathType Leaf) {
         return @{ Mode = "use $(Get-FileSha256 $profileFile)"; Profile = $profileFile }
@@ -73,6 +78,7 @@ function Get-RexglueRuntimeInputs($Layout, [string]$Mode) {
     $inputs['build.flags'] = $RexglueRuntimeBuildFlags
     $inputs['build.pgo'] = (Get-RexglueRuntimePgo $Layout.Root).Mode
     $inputs['build.targets'] = $RexglueRuntimeTargets -join ','
+    $inputs['build.cmake'] = $RexglueRuntimeCMakeOptions -join ' '
     $inputs['build.configs'] = $Layout.Config
     $inputs['toolchain'] = (Get-BuildToolchain).Id
     foreach ($patch in @(Get-RexglueRuntimePatches $Layout.PatchDir)) { $inputs["patch.$($patch.Name)"] = Get-FileSha256 $patch.Path }

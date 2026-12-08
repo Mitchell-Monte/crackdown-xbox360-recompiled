@@ -1,0 +1,39 @@
+Log a failing guest file open once per path, then at debug level: Crackdown probes LogFiles\ for its debug spew
+several times a frame, and every logged line is a synchronous file write on a guest thread.
+
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_io.cpp b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+--- a/src/kernel/xboxkrnl/xboxkrnl_io.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+@@ -12,6 +12,10 @@
+ // Disable warnings about unused parameters for kernel functions
+ #pragma GCC diagnostic ignored "-Wunused-parameter"
+ 
++#include <mutex>
++#include <string>
++#include <unordered_set>
++
+ #include <rex/filesystem/device.h>
+ #include <rex/filesystem/expected_miss.h>
+ #include <rex/kernel/xboxkrnl/private.h>
+@@ -174,7 +178,20 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
+   if (rex::filesystem::IsExpectedOpenMiss(opens_existing_only, desired_access, result)) {
+     REXKRNL_DEBUG("[NtCreateFile] not found: path='{}' -> {:#x}", target_path, result);
+   } else if (XFAILED(result)) {
+-    REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x}", target_path, result);
++    // A title that retries a failing open every frame (Crackdown probes LogFiles\ for its debug spew) would flood the
++    // log, and each logged line is a synchronous file write on a guest thread: warn once per path, then at debug.
++    static std::mutex failed_mutex;
++    static std::unordered_set<std::string> failed_paths;
++    bool first = false;
++    {
++      std::lock_guard lock(failed_mutex);
++      first = failed_paths.size() < 4096 && failed_paths.emplace(target_path).second;
++    }
++    if (first) {
++      REXKRNL_IMPORT_FAIL("NtCreateFile", "path='{}' -> {:#x} (repeats logged at debug)", target_path, result);
++    } else {
++      REXKRNL_DEBUG("[NtCreateFile] failed again: path='{}' -> {:#x}", target_path, result);
++    }
+   } else {
+     REXKRNL_IMPORT_RESULT("NtCreateFile", "{:#x} handle={:#x}", result, handle);
+   }

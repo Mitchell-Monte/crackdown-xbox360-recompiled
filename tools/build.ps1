@@ -141,6 +141,11 @@ try {
     $problems = @(Get-CrackdownOutputProblems) + @(Get-RexglueStagingProblems $Layout $BuildDir $Config)
     if ($problems.Count) { throw "Build output is not usable: $($problems -join '; ')" }
     Write-Host 'Runtime staging: current'
+    # AMD FidelityFX (FSR, REXGLUE_ENABLE_FIDELITYFX): rexruntime imports this DLL, which the SDK build writes to its bin\.
+    $ffxName = 'amd_fidelityfx_dx12{0}.dll' -f @{ 'Debug' = 'd'; 'RelWithDebInfo' = 'drel' }[$Config]
+    $ffx = Join-Path $Root "out\rexglue-sdk-src\bin\$ffxName"
+    if (Test-Path -LiteralPath $ffx) { Copy-Item -LiteralPath $ffx -Destination $BuildDir -Force; Write-Host "FidelityFX: $ffxName staged" }
+    elseif (-not (Test-Path -LiteralPath (Join-Path $BuildDir $ffxName))) { throw "FidelityFX DLL missing: $ffx (the game will not start without it)" }
 } catch {
     $Failure = $_.Exception.Message
 } finally {

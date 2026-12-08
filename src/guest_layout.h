@@ -63,6 +63,9 @@ struct GuestLayout {
   uint32_t orb_supply_points;
   uint32_t orb_unset_pan;
   uint32_t orb_pan_factor;
+  // Pedestrian (crowd) manager singleton; its active member count is at +9024 (pool of 1500).
+  // Found from the lis/addi pair before `lwz r10,9024(r31); cmpwi r10,1500` (add member).
+  uint32_t crowd_manager;
 };
 
 inline constexpr uint32_t kCharacterPositionOffset = 0x140;
@@ -110,6 +113,7 @@ inline constexpr GuestLayout kLayoutBase = {
     .orb_supply_points = 0x82DE2678,
     .orb_unset_pan = 0x820722DC,
     .orb_pan_factor = 0x8207047C,
+    .crowd_manager = 0x82E61D30,
 };
 
 inline constexpr GuestLayout kLayoutTitleUpdate6 = {
@@ -155,6 +159,7 @@ inline constexpr GuestLayout kLayoutTitleUpdate6 = {
     .orb_supply_points = 0x82E79AD4,
     .orb_unset_pan = 0x820725DC,
     .orb_pan_factor = 0x82070594,
+    .crowd_manager = 0x82EF8010,
 };
 
 inline constexpr const GuestLayout& LayoutFor(content::GuestBuild build) {

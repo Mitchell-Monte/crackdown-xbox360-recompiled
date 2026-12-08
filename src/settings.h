@@ -21,6 +21,8 @@ REXCVAR_DECLARE(int32_t, crackdown_frame_rate);
 REXCVAR_DECLARE(bool, crackdown_show_fps);
 REXCVAR_DECLARE(bool, crackdown_show_render_resolution);
 REXCVAR_DECLARE(bool, crackdown_show_frame_counter);
+REXCVAR_DECLARE(bool, crackdown_show_gang_stars);
+REXCVAR_DECLARE(bool, crackdown_agency_heat);
 REXCVAR_DECLARE(bool, crackdown_msaa_compatibility);
 REXCVAR_DECLARE(bool, crackdown_detailed_logging);
 REXCVAR_DECLARE(std::string, crackdown_graphics_adapter);
@@ -39,8 +41,12 @@ REXCVAR_DECLARE(bool, cheat_no_fall_damage);
 REXCVAR_DECLARE(bool, cheat_infinite_ammo);
 REXCVAR_DECLARE(bool, cheat_infinite_vehicle_health);
 REXCVAR_DECLARE(int32_t, cheat_vehicle_speed);
+REXCVAR_DECLARE(int32_t, crackdown_controller);
 REXCVAR_DECLARE(int32_t, cheat_agility_orbs_on_map);
 REXCVAR_DECLARE(int32_t, cheat_hidden_orbs_on_map);
+REXCVAR_DECLARE(int32_t, crackdown_crowd_density);
+REXCVAR_DECLARE(int32_t, crackdown_traffic_density);
+REXCVAR_DECLARE(int32_t, crackdown_explosion_size);
 
 namespace crackdown {
 

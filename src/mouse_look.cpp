@@ -255,9 +255,61 @@ void SetBlocked(bool blocked) {
   }
 }
 
-bool ApplyTurn(float& yaw, float& pitch) {
+// Direct mouse look writes the camera angles on this copy only; the other co-op copy never sees the turn, so its
+// simulation of this player (movement and jump directions follow the camera) drifts apart and the game ends the
+// session with error 8 (desync). Verified 2026-12-02: first diverging tick was a jump right after a mouse turn.
+// In a co-op session the mouse therefore does not turn the camera (the controller's right stick, which is part of
+// the synced input, still does).
+bool CoopSessionLive() {
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  return rex::memory::load_and_swap<uint32_t>(base + crackdown::Layout().coop_session) != 0;
+}
+
+// Camera drift diagnostics (he sees the camera drift off the player at max crowd): once a second, how far the camera
+// turned (yaw and pitch as the game computed them, stick included) and how much of it the mouse added, plus whether
+// direct mouse look was live. A camera that turns with the mouse column at 0 is the stick or the game, not the mouse.
+struct CamStats {
+  bool have = false;
+  float last_yaw = 0, last_pitch = 0;
+  double turned_yaw = 0, turned_pitch = 0, mouse_yaw = 0, mouse_pitch = 0;
+  uint32_t updates = 0, mouse_updates = 0, logs = 0;
+  std::chrono::steady_clock::time_point since{};
+};
+CamStats g_cam;
+
+void NoteCamera(float yaw, float pitch, double mouse_yaw, double mouse_pitch) {
+  const auto now = std::chrono::steady_clock::now();
+  CamStats& c = g_cam;
+  if (c.have) {
+    c.turned_yaw += std::abs(std::remainder(double(yaw) - c.last_yaw, kTwoPi));
+    c.turned_pitch += std::abs(double(pitch) - c.last_pitch);
+  } else {
+    c.since = now;
+  }
+  c.have = true;
+  c.last_yaw = yaw;
+  c.last_pitch = pitch;
+  c.mouse_yaw += std::abs(mouse_yaw);
+  c.mouse_pitch += std::abs(mouse_pitch);
+  ++c.updates;
+  if (mouse_yaw != 0 || mouse_pitch != 0) ++c.mouse_updates;
+  if (now - c.since < std::chrono::seconds(1)) return;
+  if ((c.turned_yaw > 0.02 || c.mouse_yaw > 0 || c.mouse_pitch > 0) && c.logs < 3000) {
+    ++c.logs;
+    REXLOG_INFO("[CAMLOOK] 1 s: camera turned yaw {:.3f} pitch {:.3f} rad in {} updates; mouse added yaw {:.3f} "
+                "pitch {:.3f} in {} updates (direct look {}, captured {}, focused {})",
+                c.turned_yaw, c.turned_pitch, c.updates, c.mouse_yaw, c.mouse_pitch, c.mouse_updates,
+                Active() ? "on" : "off", g_captured.load(std::memory_order_relaxed),
+                g_focused.load(std::memory_order_relaxed));
+  }
+  c.turned_yaw = c.turned_pitch = c.mouse_yaw = c.mouse_pitch = 0;
+  c.updates = c.mouse_updates = 0;
+  c.since = now;
+}
+
+bool ApplyTurnInner(float& yaw, float& pitch, double& mouse_yaw, double& mouse_pitch) {
   const bool stale = MarkUpdate(std::chrono::steady_clock::now());
-  if (!Active() || stale) {
+  if (!Active() || stale || CoopSessionLive()) {
     ClearAccumulator();
     return false;
   }
@@ -267,6 +319,8 @@ bool ApplyTurn(float& yaw, float& pitch) {
   if (!turn.any()) {
     return false;
   }
+  mouse_yaw = turn.yaw;
+  mouse_pitch = turn.pitch;
 
   const double wrapped = std::remainder(double(yaw) + turn.yaw, kTwoPi);
   if (std::isfinite(wrapped)) {
@@ -275,6 +329,13 @@ bool ApplyTurn(float& yaw, float& pitch) {
   pitch = float(double(pitch) + turn.pitch);
   ClampPitchToCameraLimits(pitch);
   return true;
+}
+
+bool ApplyTurn(float& yaw, float& pitch) {
+  double mouse_yaw = 0, mouse_pitch = 0;
+  const bool turned = ApplyTurnInner(yaw, pitch, mouse_yaw, mouse_pitch);
+  NoteCamera(yaw, pitch, mouse_yaw, mouse_pitch);
+  return turned;
 }
 
 }  // namespace crackdown::mouse_look

@@ -33,7 +33,7 @@ $Packaging = Join-Path $Root 'packaging'
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
-$RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml', 'README.txt')
+$RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'amd_fidelityfx_dx12.dll', 'crackdown.toml', 'README.txt')
 $OptionalRootFiles = @('LICENSE')
 $LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
 $GlyphFiles = @('button_glyphs.dds', 'button_glyphs.toml')
@@ -181,7 +181,7 @@ if ($runtimeProblems.Count) { Write-Problems $runtimeProblems; throw 'tools\rexg
 if (-not (Test-Path -LiteralPath (Join-Path $Root 'generated\tu6\sources.cmake'))) {
     throw 'generated\tu6 is missing, so crackdown.exe would carry no Title Update 6 guest: run tools\codegen-tu6.ps1'
 }
-foreach ($leaf in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml')) {
+foreach ($leaf in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'amd_fidelityfx_dx12.dll', 'crackdown.toml')) {
     if (-not (Test-Path (Join-Path $ReleaseBuild $leaf))) {
         throw "Release build output is missing $leaf (run without -SkipBuild)"
     }
@@ -201,7 +201,7 @@ foreach ($old in $Stage, $Symbols) { if (Test-Path -LiteralPath $old) { Remove-I
 New-Item -ItemType Directory $Stage, (Join-Path $Stage 'licenses'), (Join-Path $Stage 'glyphs'), $Symbols | Out-Null
 Copy-Item -LiteralPath $UpdaterDebug $Symbols
 
-foreach ($leaf in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml')) {
+foreach ($leaf in @('crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'amd_fidelityfx_dx12.dll', 'crackdown.toml')) {
     Copy-Item (Join-Path $ReleaseBuild $leaf) $Stage
 }
 Copy-Item -LiteralPath $Updater $Stage

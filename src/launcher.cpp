@@ -211,7 +211,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
         [this](const std::string& text, double seconds) { launcher_->SetStatus(text, seconds); });
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
-    updater_->StartCheck();
+    if (UpdatesEnabled()) {
+      updater_->StartCheck();
+    }
     if (WindowFullscreen()) {
       restore_when_windowed_ = true;
       RequestFullscreen(false);
@@ -884,6 +886,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
              {{"100", "100% Native"}, {"75", "75% Performance"}, {"50", "50% Low-end"}});
     ui.Choice("Anti-aliasing", "Smooths jagged edges after the frame is drawn. Extreme is softer but cleaner.",
               "swap_post_effect", "none", {{"none", "Off"}, {"fxaa", "FXAA"}, {"fxaa_extreme", "FXAA Extreme"}});
+    // FSR 2/3 in the presenter get no depth or motion vectors, so only the spatial effects are offered.
+    ui.Choice("Upscaling",
+              "How the finished picture is scaled to the window. AMD FSR 1 upscales sharper than Bilinear at "
+              "almost no cost; CAS only sharpens.",
+              "present_effect", "bilinear", {{"bilinear", "Bilinear"}, {"fsr", "AMD FSR 1"}, {"cas", "AMD CAS"}});
     ui.Toggle("Multisampling",
               "The game draws parts of the scene with multisampling, which cannot be turned off. 2\xC3\x97 MSAA is "
               "fastest; try 4\xC3\x97 only if the 2\xC3\x97 parts show graphics problems.",
@@ -915,6 +922,41 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
              "The most frames per second the game draws. Game speed stays the same at every rate; 30 is the "
              "console's own timing.",
              "crackdown_frame_rate", "60", frame_rates);
+    ui.Combo("Crowd density",
+             "How many pedestrians walk the streets, compared with the original game. Higher settings cost CPU "
+             "time; the game never keeps more than 1500 at once.",
+             "crackdown_crowd_density", "100",
+             {{"50", "50%"}, {"75", "75%"}, {"100", "100% (original)"}, {"150", "150%"}, {"200", "200%"},
+              {"250", "250%"}, {"300", "300%"}, {"400", "400%"}, {"500", "500%"}, {"750", "750%"},
+              {"1000", "Gridlock (1000%)"}});
+    ui.Combo("Traffic density",
+             "How many cars drive the streets, compared with the original game. In co-op, both players must use "
+             "the same setting.",
+             "crackdown_traffic_density", "100",
+             {{"50", "50%"}, {"75", "75%"}, {"100", "100% (original)"}, {"150", "150%"}, {"200", "200%"},
+              {"250", "250%"}, {"300", "300%"}, {"400", "400%"}, {"500", "500%"}});
+    ui.Combo("Gang aggression",
+             "How fast killing gang members makes their gang come after you, and how long they keep hunting you "
+             "with armed cars, compared with the original game. Above 100% their drivers ignore traffic laws and "
+             "try to ram you. In co-op, both players must use the same setting.",
+             "crackdown_gang_aggression", "100",
+             {{"100", "100% (original)"}, {"150", "150%"}, {"200", "200%"}, {"300", "300%"}, {"500", "500%"},
+              {"1000", "Relentless (1000%)"}});
+    ui.Toggle("Gang heat stars",
+              "Shows your heat as 0 to 5 stars at the top right, in place of the game's hunt icons: red for the "
+              "gangs, blue for the Agency. Five red stars and a gang sends its armed cars after you.",
+              "crackdown_show_gang_stars", true, "Hidden", "Shown");
+    ui.Toggle("Agency heat",
+              "Killing civilians and Peacekeepers angers the Agency: blue stars under the gang stars. From 3 stars "
+              "the Agency sends Peacekeeper squads after you, better armed with every star. In co-op, both "
+              "players must use the same setting.",
+              "crackdown_agency_heat", true, "Original", "On");
+    ui.Combo("Explosion size",
+             "How far explosions reach and how hard they throw things, compared with the original game. In co-op, "
+             "both players must use the same setting.",
+             "crackdown_explosion_size", "100",
+             {{"50", "50%"}, {"100", "100% (original)"}, {"200", "200%"}, {"300", "300%"}, {"500", "500%"},
+              {"1000", "1000%"}, {"2500", "Nuclear (2500%)"}});
     ui.Toggle("Frame rate in title", "Shows the game's frame rate in the window title: Crackdown Recompiled | FPS: 60.00",
               "crackdown_show_fps", true, "Off", "On");
     ui.Toggle("Render resolution in title", "Shows the game's render resolution in the window title",
@@ -963,7 +1005,12 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   }
 
   void PageControls(trg::Ui& ui) {
-    ui.Info("Controller", "Automatic: Xbox controllers work without setup.");
+    ui.Combo("Controller",
+             "Which controller plays this copy. Any: every connected controller works. For co-op with two "
+             "copies on one PC, give each copy its own controller (numbered in the order they were connected).",
+             "crackdown_controller", "-1",
+             {{"-1", "Any controller"}, {"0", "Controller 1"}, {"1", "Controller 2"}, {"2", "Controller 3"},
+              {"3", "Controller 4"}});
     ui.Toggle("Keyboard and mouse", "Use keyboard and mouse for gameplay controls together with the controller.",
               "mnk_mode", false, "Off", "On");
     ImGui::BeginDisabled(!ui.settings().GetBool("mnk_mode", false));

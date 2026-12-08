@@ -84,7 +84,8 @@ function Build-RexglueRuntime($Layout, [string]$Src, $Toolchain, [int]$Jobs) {
                 "-DCMAKE_C_COMPILER:FILEPATH=$($Toolchain.Clang)" "-DCMAKE_CXX_COMPILER:FILEPATH=$($Toolchain.ClangXX)" `
                 "-DCMAKE_LINKER:FILEPATH=$($Toolchain.LldLink)" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($Toolchain.Ninja)" `
                 "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" `
-                "-DREXGPU_PGO_USE=$($pgo.Profile.Replace('\', '/'))"
+                "-DREXGPU_PGO_USE=$($pgo.Profile.Replace('\', '/'))" `
+                "-DREXGPU_PGO_GENERATE=$(if ($pgo.Generate) { 'ON' } else { 'OFF' })" @RexglueRuntimeCMakeOptions
         }
         foreach ($config in @($Layout.Config)) {
             Invoke-Native "ReXGlue build ($config)" {
