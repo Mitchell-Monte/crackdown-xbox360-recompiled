@@ -672,10 +672,7 @@ GameFiles CheckGameFiles(const fs::path& game_dir, const GameDescriptor& game) {
       return {GameFiles::kIncomplete, "missing " + required.path};
     }
     const uintmax_t size = fs::file_size(*file, ec);
-    // Upscaled Bink videos (HD video pack) are bigger than the disc's: accept any .bik at least as big as the
-    // original; every other file must still match exactly.
-    const bool bik = required.path.size() > 4 && required.path.compare(required.path.size() - 4, 4, ".bik") == 0;
-    if (ec || (bik ? size < required.size : size != required.size)) {
+    if (ec || size != required.size) {
       return {GameFiles::kIncomplete, required.path + " has the wrong size"};
     }
   }
