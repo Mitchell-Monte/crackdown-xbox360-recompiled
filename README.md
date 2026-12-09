@@ -6,6 +6,8 @@
 
 <sub>An unofficial fan fork of <a href="https://github.com/saulob/crackdown-xbox360-recompiled">saulob's Crackdown PC port</a>, built with the <a href="https://github.com/rexglue/rexglue-sdk">ReXGlue SDK</a>. <b>No game files included</b>: bring your own Crackdown disc. Not affiliated with or endorsed by Microsoft or Realtime Worlds.</sub>
 
+<sub>Made by <a href="https://github.com/Mitchell-Monte">Mitchell-Monte</a>.</sub>
+
 </div>
 
 ## What this fork adds
@@ -49,7 +51,32 @@ Everything in the original port below still applies.
 `HOW TO PLAY.txt` in the zip has the details. A strong CPU helps at 255 cars, because each player's copy runs the
 whole city.
 
+## How this happened
+
+Hey, I'm Mitchell. Crackdown's co-op only ever worked between two Xboxes, and I just wanted to play it with
+someone on the same couch, on one PC, in 2026. saulob had already done the hard part with his native PC port, so I
+forked it and went for it.
+
+Most of it got done over a few long nights in December 2026, with two copies of the game running side by side for
+hours.
+
+How it went:
+
+- The first co-op sessions fell apart. The two games drifted out of step and kicked us with "error code 8". It took
+  a fixed console timestep, a fix for players flickering "not ready", and a resync that corrects the other player
+  every tick before an hour of chaos stayed in sync.
+- I wanted the city packed. Turns out the game counts its parked cars in a single byte, so 255 cars is the real
+  ceiling: 256 wraps back to 0.
+- Busy streets froze for a split second. That was the game's 7 MB graphics command ring filling up; making it bigger
+  fixed it.
+- Then the fun stuff: split screen, monitor picking, FSR, gang heat, and explosions all the way up to "Nuclear".
+
+I kept it clean: no game files, no texture or video packs, nothing you shouldn't be downloading. Bring your own disc.
+If something breaks, open an issue on this repo and attach your newest log from `A\logs`.
+
 ## Credits for this fork
+
+- **[Mitchell-Monte](https://github.com/Mitchell-Monte)**: the co-op edition.
 
 - **[saulob](https://github.com/saulob)**: the [Crackdown PC port](https://github.com/saulob/crackdown-xbox360-recompiled)
   this fork is built on, and nearly all of its features (launcher, graphics, frame rate fixes, keyboard and mouse,
