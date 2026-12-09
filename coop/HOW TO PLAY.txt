@@ -23,7 +23,7 @@ Co-op Settings
             (1280x720 up to 2560x1440), frame rate for 1 player, FPS in the title, frame counter.
   Graphics  Render resolution (1x to 4x the original 720p), upscaling (Bilinear, AMD FSR 1 or AMD CAS),
             anti-aliasing (FXAA), internal render, multisampling, texture filtering, VSync, letterbox or
-            stretch, HD textures.
+            stretch.
   Both players always get the same Game and Graphics settings.
   Upscaling: AMD FSR 1 makes the picture noticeably sharper for almost no cost. Try it before raising Render
   resolution: both players' games draw at once, so 2x needs a strong GPU and 3x/4x a very strong one.
@@ -41,7 +41,7 @@ Notes
   - Pedestrians, traffic, most cars, explosions and the pedestrian limit always go to both players at the same values.
   - Split screen: each half gets a wide 32:9 picture. Both games play sound.
   - "Co-op error code 3" just means the other player's game closed.
-  - Stutter in big crowds: keep the game (and the HD texture pack) on an internal SSD. An external USB hard drive
+  - Stutter in big crowds: keep the game on an internal SSD. An external USB hard drive
     can't stream the city fast enough at high pedestrian/traffic levels. The first visit to an area also hitches
     while its shaders are built; that goes away once they're cached.
   - Most cars: 32 is the original game. 64 and 128 are well tested; 255 (about 190 driving) needs a strong CPU,

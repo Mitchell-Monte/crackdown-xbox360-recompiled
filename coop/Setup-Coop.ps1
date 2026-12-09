@@ -87,7 +87,7 @@ foreach ($pair in @(@('A', '0'), @('B', '1'))) {
   Set-Toml $toml 'crackdown_crowd_coop_box' 'true'
 }
 # World settings B must share with A (the car settings decide how many cars both games build).
-$keys = 'crackdown_crowd_density', 'crackdown_explosion_size', 'crackdown_crowd_cap', 'texture_replace',
+$keys = 'crackdown_crowd_density', 'crackdown_explosion_size', 'crackdown_crowd_cap',
   'crackdown_traffic_density', 'crackdown_vehicle_instances', 'crackdown_traffic_cars', 'crackdown_object_pool_scale',
   'crackdown_traffic_radius', 'crackdown_gpu_ring_mb'
 $aSettings = Join-Path $a 'user_data\settings.toml'

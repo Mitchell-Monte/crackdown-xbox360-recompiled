@@ -202,8 +202,7 @@ $rows += @(
   (Add-Choice 'Multisampling' 'Try 4x only if you see graphics problems' ($t += $rowStep) 'crackdown_msaa_compatibility' @('false', 'true') @('2x MSAA', '4x MSAA (Compatibility)') 'false'),
   (Add-Choice 'Texture filtering' 'Keeps textures sharp at an angle' ($t += $rowStep) 'anisotropic_override' @('-1', '0', '2', '3', '4', '5') @('Game', 'Off', '2x', '4x', '8x', '16x') '3'),
   (Add-Choice 'VSync' 'On stops tearing; Off for G-Sync/FreeSync' ($t += $rowStep) 'd3d12_allow_variable_refresh_rate_and_tearing' @('false', 'true') @('On', 'Off') 'true'),
-  (Add-Choice 'Presentation' 'Letterbox keeps the shape; Stretch fills' ($t += $rowStep) 'present_letterbox' @('true', 'false') @('Letterbox', 'Stretch') 'true'),
-  (Add-Choice 'HD textures (4K pack)' 'Sharper, but much heavier' ($t += $rowStep) 'texture_replace' @('false', 'true') @('Off', 'On') 'false')
+  (Add-Choice 'Presentation' 'Letterbox keeps the shape; Stretch fills' ($t += $rowStep) 'present_letterbox' @('true', 'false') @('Letterbox', 'Stretch') 'true')
 )
 
 function Update-Mode {

@@ -29,7 +29,7 @@
   `crackdown_gang_aggression` (100 = original, up to 1000) makes gangs hunt you sooner and longer. Set both
   copies the same.
 - **Co-op launchers:** `Start Co-op.bat`, `Start Split Screen.bat`, `Start Solo.bat` and a `Co-op Settings`
-  window for players, screen, pedestrians, traffic, most cars, explosions and HD textures. World settings always
+  window for players, screen, pedestrians, traffic, most cars, explosions and graphics. World settings always
   go to both players together, because the two games must match.
 
 Everything in the original port below still applies.
