@@ -1,8 +1,8 @@
 <div align="center">
 
-# Crackdown PC Port - Co-op Edition
+# Crackdown PC Port - Split Screen and Local Co-op Edition
 
-### Two-player local co-op on one PC, a much busier city, and bigger explosions, for the native Crackdown PC port
+### Play Crackdown split screen on one PC: two-player local co-op, a much busier city and bigger explosions, for the native Crackdown PC port. Based on v1.1.0
 
 <sub>An unofficial fan fork of <a href="https://github.com/saulob/crackdown-xbox360-recompiled">saulob's Crackdown PC port</a>, built with the <a href="https://github.com/rexglue/rexglue-sdk">ReXGlue SDK</a>. <b>No game files included</b>: bring your own Crackdown disc. Not affiliated with or endorsed by Microsoft or Realtime Worlds.</sub>
 
@@ -12,12 +12,14 @@
 
 ## What this fork adds
 
-- **Local co-op on one PC.** Two copies of the game run side by side, linked by an emulated System Link connection
-  inside the PC. Each player gets a controller and either their own monitor or half of one (split screen). The
+- **Local co-op on one PC.** Two copies of the game run side by side, linked by the port's Local Network
+  (System Link) co-op inside the PC. Each player gets a controller and either their own monitor or half of one (split screen). The
   campaign's co-op mode works as on two consoles.
 - **Desync fixes for co-op.** The two games stay in lockstep: a fixed console step in co-op, a fix for a stall when a
   player flickered "not ready", and an authority resync where each game owns its own player and corrects the other
-  game's copy every tick. Hour-long tests at the highest settings finished with no desync errors.
+  game's copy every tick.
+- **Co-op at 30 FPS by default.** Both games share one rate, and a PC that can't hold 60 in both runs the whole game in
+  slow motion. For 60, put `coop_fps = 60` in `launcher.ini`; solo play keeps its own frame rate.
 - **Up to 255 cars.** The game normally holds 32 vehicles. The vehicle pools, car-part pools and the traffic
   targets are raised so the city can hold 255 vehicles with about 190 driving at once. 255 is the game's hard
   ceiling: it counts parked cars in a byte, so 256 wraps to 0. Cars stay alive out to 150 m instead of 100 m.
@@ -26,9 +28,9 @@
 - **Crowds up to 6000 pedestrians** (density up to 2000%), **traffic up to 1000%**, and an **explosion size**
   slider from 50% to "Nuclear".
 - **Gang heat** (on by default): a 5-star heat level for the gangs and the Agency, gang cars that chase and drive
-  aggressively, and Agency SUVs and APCs at high heat. `crackdown_agency_heat = false` and
-  `crackdown_gang_ram = false` in `user_data/settings.toml` turn the Agency heat and the car chases off, and
-  `crackdown_gang_aggression` (100 = original, up to 1000) makes gangs hunt you sooner and longer. Set both
+  aggressively, and Agency SUVs and APCs at high heat. `crackdown.agency_heat = false` and
+  `crackdown.gang_ram = false` in `user_data/settings.toml` turn the Agency heat and the car chases off, and
+  `crackdown.gang_aggression` (100 = original, up to 1000) makes gangs hunt you sooner and longer. Set both
   copies the same.
 - **Co-op launchers:** `Start Co-op.bat`, `Start Split Screen.bat`, `Start Solo.bat` and a `Co-op Settings`
   window for players, screen, pedestrians, traffic, most cars, explosions and graphics. World settings always
@@ -46,7 +48,7 @@ Everything in the original port below still applies.
 3. Run `Setup Co-op.bat`. It makes Player 2's copy (`B`) from `A`, with A's Title Update 6 and DLC. B links to A's
    game files, so it takes little extra space.
 4. Run `Co-op Settings.bat` to pick your options, then **Save and start**.
-5. In game: **Campaign > Play Now - Co-op > System Link**. Player 1 hosts, Player 2 joins, then Player 1 starts.
+5. In game: **Campaign > Play Now - Co-op > Host/Join Local Network Game**. Player 1 hosts, Player 2 joins, then Player 1 starts.
 
 `HOW TO PLAY.txt` in the zip has the details. A strong CPU helps at 255 cars, because each player's copy runs the
 whole city.
@@ -64,7 +66,7 @@ How it went:
 
 - The first co-op sessions fell apart. The two games drifted out of step and kicked us with "error code 8". It took
   a fixed console timestep, a fix for players flickering "not ready", and a resync that corrects the other player
-  every tick before an hour of chaos stayed in sync.
+  every tick before an hour of chaos stayed in sync (that was the first release, on v0.6.2).
 - I wanted the city packed. Turns out the game counts its parked cars in a single byte, so 255 cars is the real
   ceiling: 256 wraps back to 0.
 - Busy streets froze for a split second. That was the game's 7 MB graphics command ring filling up; making it bigger

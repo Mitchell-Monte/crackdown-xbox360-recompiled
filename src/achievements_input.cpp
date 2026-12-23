@@ -68,7 +68,9 @@ void Autoplay(uint8_t* base, uint32_t state) {
   static uint32_t frame = 0;
   const uint32_t f = frame++;
   const uint32_t g = state + kInputStateGamepadOffset;
-  StoreBE16(base, g, (f % 150) < 4 ? 0x1000 : 0);  // A: jump now and then
+  const uint16_t jump = (f % 150) < 4 ? 0x1000 : 0;        // A: jump now and then
+  const uint16_t grenade = (f % 90) >= 76 && (f % 90) < 84 ? 0x0200 : 0;  // right bumper, between bursts
+  StoreBE16(base, g, uint16_t(jump | grenade));
   base[g + 2] = 255;                                // left trigger: lock on
   base[g + 3] = (f % 90) < 70 ? 255 : 0;            // right trigger: fire in bursts
   const uint32_t phase = (f / 120) % 3;
