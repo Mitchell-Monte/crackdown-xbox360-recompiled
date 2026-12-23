@@ -4,13 +4,25 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/ppc.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/memory/mapped_ptr.h>
+#include <rex/ppc/context.h>
 
 namespace crackdown::guest {
 
 // Guest pointers below this are never objects.
 inline constexpr uint32_t kMinObjectAddress = 0x10000;
 inline constexpr uint32_t kMaxObjectAddress = 0xE0000000;
+
+// The guest memory base, null when none exists. Shutdown clears the process runtime before it stops the guest and
+// audio worker threads, so a thread bound to guest memory must use its own base: hooks still run in that window.
+inline uint8_t* Membase() {
+  if (uint8_t* bound = rex::ppc::GetBoundThread().base) {
+    return bound;
+  }
+  rex::kernel::TitleRuntime* runtime = REX_RUNTIME();
+  return runtime ? runtime->GetMembase().GetBase() : nullptr;
+}
 
 inline bool Plausible(uint32_t address) {
   return address >= kMinObjectAddress && address < kMaxObjectAddress && (address & 3) == 0;

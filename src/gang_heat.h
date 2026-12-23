@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace rex::ui {
-class ImGuiDrawer;
+class IUISystem;
 }  // namespace rex::ui
 
 namespace crackdown {
@@ -20,6 +20,9 @@ struct GangHeat {
 GangHeat LocalGangHeat();
 
 // Adds the star row under the game's own hunt icons (gang_heat_hud.cpp).
-void CreateGangHeatHud(rex::ui::ImGuiDrawer* drawer);
+void CreateGangHeatHud(rex::ui::IUISystem& ui);
+
+// Removes it again; call before the UI system is released.
+void DestroyGangHeatHud();
 
 }  // namespace crackdown

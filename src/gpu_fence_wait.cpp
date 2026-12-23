@@ -26,14 +26,16 @@
 #include <unistd.h>
 #endif
 
-#include <fmt/format.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <format>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/thread_state.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
+#include "guest_stop.h"
 
 #if defined(_WIN32) || defined(__linux__)
 
@@ -138,8 +140,8 @@ bool ResolveWaitWord(uint8_t* base, uint32_t device, uint32_t word_offset, WaitS
   if (!block || (block & 3)) {
     return false;
   }
-  rex::system::KernelState* kernel = rex::system::kernel_state();
-  rex::memory::Memory* memory = kernel ? kernel->memory() : nullptr;
+  const rex::kernel::ThreadState* thread = rex::kernel::ThreadState::Get();
+  const rex::kernel::GuestAddressSpace* memory = thread ? thread->GetAddressSpace() : nullptr;
   if (!memory) {
     return false;
   }
@@ -202,6 +204,7 @@ void BlockUntilWordWritten(size_t site, WaitState& wait) {
 }  // namespace
 
 void crackdown::hooks::GpuFence(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  ThrowIfStopRequested(ctx);
   t_wait = {};
   original(ctx, base);
   t_wait = {};
@@ -235,7 +238,7 @@ constexpr uint32_t kRingFields[] = {48,    52,    56,    10812, 10824, 10872, 12
 std::string RingState(uint8_t* base, uint32_t device) {
   std::string out;
   for (const uint32_t offset : kRingFields) {
-    out += fmt::format(" +{}={:08X}", offset, LoadGuest32(base, device + offset));
+    out += std::format(" +{}={:08X}", offset, LoadGuest32(base, device + offset));
   }
   // The last primary ring entries before the write index (each kick is a 3-word INDIRECT_BUFFER).
   const uint32_t ring = LoadGuest32(base, device + 14520);
@@ -244,20 +247,20 @@ std::string RingState(uint8_t* base, uint32_t device) {
   if (ring && mask && mask < 0x10000) {
     out += " | primary tail";
     for (uint32_t back = 12; back > 0; --back) {
-      out += fmt::format(" {:08X}", LoadGuest32(base, ring + ((write - back) & mask) * 4));
+      out += std::format(" {:08X}", LoadGuest32(base, ring + ((write - back) & mask) * 4));
     }
   }
   // The CPU callback scratch mirror (0x578 CPU mask, 0x57C callback, 0x57D argument) and the six deferred-submit
   // runner contexts (device + 11200 + 56 * CPU: list, generation, ..., event at +32).
   const uint32_t scratch = LoadGuest32(base, device + 10772);
   if (scratch && !(scratch & 3)) {
-    out += fmt::format(" | scratch {:08X} {:08X} {:08X}", LoadGuest32(base, scratch), LoadGuest32(base, scratch + 16),
+    out += std::format(" | scratch {:08X} {:08X} {:08X}", LoadGuest32(base, scratch), LoadGuest32(base, scratch + 16),
                        LoadGuest32(base, scratch + 20));
   }
-  out += fmt::format(" | +10904={:08X} runners", LoadGuest32(base, device + 10904));
+  out += std::format(" | +10904={:08X} runners", LoadGuest32(base, device + 10904));
   for (uint32_t cpu = 0; cpu < 6; ++cpu) {
     const uint32_t runner = device + 11200 + 56 * cpu;
-    out += fmt::format(" [{}] {:08X} {:08X} ev {:08X} {:08X}", cpu, LoadGuest32(base, runner), LoadGuest32(base, runner + 4),
+    out += std::format(" [{}] {:08X} {:08X} ev {:08X} {:08X}", cpu, LoadGuest32(base, runner), LoadGuest32(base, runner + 4),
                        LoadGuest32(base, runner + 32), LoadGuest32(base, runner + 36));
   }
   return out;
@@ -378,6 +381,7 @@ void WatchForStall(uint8_t* base, size_t site, uint32_t object, bool waiting) {
 }  // namespace
 
 void crackdown::hooks::GpuPoll(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  ThrowIfStopRequested(ctx);
   const uint32_t object = ctx.r3.u32;
   const size_t site = SiteIndex(uint32_t(ctx.lr));
   original(ctx, base);

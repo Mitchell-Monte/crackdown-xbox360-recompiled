@@ -10,6 +10,7 @@ std::array<std::atomic<int>, kCheatCount> g_saved{};
 std::array<std::atomic<int>, kCheatCount> g_session{};
 std::array<std::atomic<bool>, kCheatCount> g_overridden{};
 std::array<std::atomic<bool>, kCheatCount> g_refill{};
+std::atomic<bool> g_online_locked{false};
 
 size_t IndexOf(Cheat cheat) { return static_cast<size_t>(cheat); }
 
@@ -40,12 +41,20 @@ const char* ValueLabel(Kind kind, int value) {
       return "8x";
     case 10:
       return "10x";
+    case 15:
+      return "15x";
+    case 20:
+      return "20x";
+    case 25:
+      return "25x";
+    case 30:
+      return "30x";
   }
   return "Off";
 }
 
 int Value(Cheat cheat) {
-  if (!Supported(cheat)) {
+  if (!Supported(cheat) || g_online_locked.load(std::memory_order_acquire)) {
     return 0;
   }
   const size_t index = IndexOf(cheat);
@@ -63,7 +72,7 @@ int Factor(Cheat cheat) {
 }
 
 int Cycle(Cheat cheat) {
-  if (!Supported(cheat)) {
+  if (!Supported(cheat) || g_online_locked.load(std::memory_order_acquire)) {
     return 0;
   }
   const size_t index = IndexOf(cheat);
@@ -87,6 +96,15 @@ void ResetSession() {
     g_refill[i].store(false, std::memory_order_relaxed);
   }
 }
+
+void SetOnlineLocked(bool locked) {
+  g_online_locked.store(locked, std::memory_order_release);
+  if (locked) {
+    ResetSession();
+  }
+}
+
+bool OnlineLocked() { return g_online_locked.load(std::memory_order_acquire); }
 
 bool TakeRefillRequest(Cheat cheat) { return g_refill[IndexOf(cheat)].exchange(false, std::memory_order_acq_rel); }
 

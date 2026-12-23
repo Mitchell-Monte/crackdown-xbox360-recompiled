@@ -690,6 +690,42 @@ bool GlyphRectsFit(const FontMetrics& metrics, uint32_t width, uint32_t height) 
   });
 }
 
+std::string ButtonGlyphConflict(const FontMetrics& metrics) {
+  const size_t count = size_t(kLastButtonChar - kFirstButtonChar) + 1;
+  std::vector<uint16_t> records;
+  for (char16_t c = kFirstButtonChar; c <= kLastButtonChar; ++c) {
+    if (c > metrics.max_char || metrics.map[c] == 0) {
+      return "a button character has no glyph";
+    }
+    records.push_back(metrics.map[c]);
+  }
+  std::vector<uint16_t> sorted = records;
+  std::sort(sorted.begin(), sorted.end());
+  if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end() || sorted.size() != count) {
+    return "two button characters share a glyph";
+  }
+  const auto is_button = [&](size_t record) { return std::binary_search(sorted.begin(), sorted.end(), record); };
+  for (size_t c = 0; c < metrics.map.size(); ++c) {
+    const bool button_char = c >= kFirstButtonChar && c <= kLastButtonChar;
+    if (!button_char && is_button(metrics.map[c])) {
+      return "a text character uses a button glyph";
+    }
+  }
+  for (size_t i = 0; i < metrics.glyphs.size(); ++i) {
+    const GlyphRecord& glyph = metrics.glyphs[i];
+    if (is_button(i) || glyph.x1 <= glyph.x0 || glyph.y1 <= glyph.y0) {
+      continue;
+    }
+    for (const uint16_t record : records) {
+      const GlyphRecord& button = metrics.glyphs[record];
+      if (glyph.x0 < button.x1 && button.x0 < glyph.x1 && glyph.y0 < button.y1 && button.y0 < glyph.y1) {
+        return "a text glyph shares atlas pixels with a button glyph";
+      }
+    }
+  }
+  return {};
+}
+
 // ---- Blocks ----
 
 void DecodeBlock(BlockFormat format, const uint8_t* block, uint8_t rgba[64]) {
@@ -964,6 +1000,42 @@ bool PasteFit(Image& dst, Rect dst_rect, const Image& src, Rect src_rect) {
                 size_t(fit_w) * 4);
   }
   return true;
+}
+
+std::string InstalledFontIssue(std::span<const uint8_t> abc, std::span<const uint8_t> dds, uint32_t source_width,
+                               uint32_t source_height, uint32_t scale) {
+  const auto metrics = ParseAbc(abc);
+  if (!metrics) {
+    return "metrics unreadable";
+  }
+  if (dds.size() < kDdsHeaderBytes || LoadLe32(dds.data()) != kDdsMagic || LoadLe32(dds.data() + 84) != FourCc('D', 'X', 'T', '5')) {
+    return "texture is not a DXT5 DDS";
+  }
+  const uint32_t height = LoadLe32(dds.data() + 12);
+  const uint32_t width = LoadLe32(dds.data() + 16);
+  if (scale == 0 || width != uint64_t(source_width) * scale || height != uint64_t(source_height) * scale) {
+    return "texture size does not match the source scaled by the atlas scale";
+  }
+  if (std::has_single_bit(source_width) && std::has_single_bit(source_height) &&
+      (!std::has_single_bit(width) || !std::has_single_bit(height))) {
+    return "texture size is not a power of two";
+  }
+  if (!GlyphRectsFit(*metrics, width, height)) {
+    return "glyph rects fall outside the texture";
+  }
+  uint64_t bytes = kDdsHeaderBytes;
+  uint32_t levels = 0;
+  for (uint32_t w = width, h = height;; w = std::max(1u, w / 2), h = std::max(1u, h / 2)) {
+    bytes += uint64_t((w + 3) / 4) * ((h + 3) / 4) * 16;
+    ++levels;
+    if (w == 1 && h == 1) {
+      break;
+    }
+  }
+  if (LoadLe32(dds.data() + 28) != levels || dds.size() != bytes) {
+    return "mip chain does not match the texture size";
+  }
+  return {};
 }
 
 }  // namespace crackdown::font_atlas

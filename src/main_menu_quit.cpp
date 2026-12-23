@@ -9,14 +9,13 @@
 #include <string_view>
 #include <utility>
 
-#include <rex/hook.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/ppc/hook.h>
+#include <rex/memory/mapped_ptr.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "launcher_l10n.h"
 #include "main_menu_quit_state.h"
 
 namespace crackdown::main_menu_quit {
@@ -95,13 +94,17 @@ void RestoreString(StringOverride& override, uint8_t* base) {
 }
 
 void ApplyStringOverride(uint8_t* base, uint32_t id, uint32_t address) {
+  // The override is written over the game's own string, so a translation is never longer than the English one.
+  const bool portuguese = PortugueseBrazilSelected();
+  const std::u16string_view quit_help = portuguese ? u"Sair do jogo" : u"Quit the game";
+  const std::u16string_view quit_title = portuguese ? u"Encerrar" : u"Quit Game";
   if (id == kHelpId && g_state.InMainMenu()) {
-    OverrideString(g_help_override, base, address, u"Quit the game");
+    OverrideString(g_help_override, base, address, quit_help);
   } else if (g_state.Confirming()) {
     if (id == kSaveAndQuitId) {
-      OverrideString(g_save_and_quit_override, base, address, u"Quit Game");
+      OverrideString(g_save_and_quit_override, base, address, quit_title);
     } else if (id == kQuitId) {
-      OverrideString(g_quit_override, base, address, u"Quit Game");
+      OverrideString(g_quit_override, base, address, quit_title);
     }
   }
 }
@@ -158,7 +161,7 @@ void Install() {}
 // event-handler branch instead, then continue through the game's own enable call. In a session (pause menu) the
 // block already takes that branch and the main-menu state stays off.
 void crackdown_main_menu_quit_use_handler() {
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   if (crackdown::main_menu_quit::InFrontend(base)) {
     crackdown::main_menu_quit::MarkMainMenuActive();
   } else {
@@ -169,7 +172,7 @@ void crackdown_main_menu_quit_use_handler() {
 void crackdown_main_menu_quit_handler_attached() {}
 
 void crackdown_main_menu_quit_enable(PPCRegister& enabled, PPCRegister& control, PPCRegister& self) {
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   const uint32_t quit = crackdown::guest::Load32(base, self.u32 + 0x10);
   if (crackdown::guest::Plausible(quit)) {
     control.u64 = quit;

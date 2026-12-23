@@ -6,7 +6,9 @@
 #include <string_view>
 #include <vector>
 
+#include "dpi.h"
 #include "window_placement.h"
+#include "window_size.h"
 
 struct ImGuiIO;
 
@@ -21,16 +23,26 @@ std::filesystem::path PathFromUtf8(const std::string& utf8);
 // The folder the player sees the program in: the executable's, or the AppImage's.
 std::filesystem::path PortFolder();
 
+// The crackdown.toml shipped with the program files: inside the AppImage's mount, not next to the AppImage.
+std::filesystem::path ShippedConfigFile();
+
+// The fonts shipped with the program files (packaging/fonts).
+std::filesystem::path BundledFontFolder();
+
 // The next free <name>_NNN.log in `folder`, which is created. Empty when it cannot be created.
 std::filesystem::path NextLogFile(const std::filesystem::path& folder, std::string_view name);
 
 // Windows: caches the current run's log file and installs the unhandled exception filter that appends
-// a CRASH REPORT block to it. A no-op on Linux.
-void InstallCrashReports();
+// a CRASH REPORT block and writes a paired minidump. A no-op on Linux.
+// Installs crash reporting for `log_file`, or for the active log when it is empty.
+void InstallCrashReports(const std::filesystem::path& log_file = {});
+void ShutdownCrashReports();
 
 // The architecture this build runs as ("x86-64", "arm64", ...), for the startup log line.
 const char* ArchitectureName();
 
+// Whether the gpu setting starts the Vulkan backend (always on Linux).
+bool UsesVulkan();
 // The graphics backend the xenos GPU plugin uses here.
 const char* GraphicsBackendName();
 
@@ -57,23 +69,30 @@ struct GraphicsFallbackInfo {
   std::string game_dir;
   std::string game_files_status;
   bool game_files_ready = false;
+  std::string error_report;
 };
 
-// Tells the player that graphics could not start. Windows shows a message box. Linux opens the launcher's window,
-// drawn on an SDL surface with no GPU: it shows the game files and graphics status, and Play explains the failure.
-// Returns when the player closes it.
+// Tells the player that graphics could not start. Windows shows a native error dialog; Linux opens an SDL surface
+// fallback with stderr fallback if headless. Returns when the player closes it.
 void RunLauncherWithoutGraphics(const GraphicsFallbackInfo& info);
 
 // True while Shift is held. On Linux SDL only knows the keyboard once a window has focus.
 bool ShiftHeld();
 
 struct MonitorInfo {
-  int left = 0, top = 0;                // physical pixels
+  int left = 0, top = 0;                // window system units: pixels, but points on Wayland
   int width = 0, height = 0;
-  int work_width = 0, work_height = 0;  // without the taskbar
+  int work_left = 0, work_top = 0;      // without the taskbar
+  int work_width = 0, work_height = 0;
   float scale = 1.0f;                   // display scaling
+  float pixel_density = 1.0f;           // physical pixels per unit; above 1 only where units are points
   bool primary = false;
 };
+
+// The display's work area in physical pixels, the unit Window size and WindowFrameSize use.
+constexpr DpiWindowSize PhysicalWorkArea(const MonitorInfo& display) {
+  return WindowUnitsToPhysical({display.work_width, display.work_height}, display.pixel_density);
+}
 
 // In the order ReXGlue's `monitor` setting numbers them: the primary display, then the system's order.
 std::vector<MonitorInfo> ListMonitors();
@@ -84,14 +103,30 @@ MonitorInfo MonitorForSetting(int monitor);
 // Logs when the window did not open on the display the monitor setting names.
 void CheckWindowDisplay(void* native_window, int monitor);
 
-// Display work areas in screen pixels.
+// Display work areas in screen pixels, the primary display's first.
 std::vector<Rect> WorkAreas();
+
+// The frame a decorated window adds around its client area on the display: exact on Windows, estimated elsewhere.
+DpiWindowSize WindowFrameSize(const MonitorInfo& display);
+
+// Restores the window and gives it a client area of the size, shrunk to fit and centred in the work area of the
+// display the `monitor` setting names. The size is physical pixels; the result is the client size in the window
+// system's units, the ones ReXGlue's window settings take.
+std::optional<DpiWindowSize> PlaceGameWindow(void* native_handle, int monitor, int client_width, int client_height);
 
 // The native window's state, or nothing when the handle is not a window.
 std::optional<WindowState> QueryWindowState(void* native_handle);
 
 // Puts the window at the placement: the restored rectangle first, then maximized when asked.
 void ApplyWindowPlacement(void* native_handle, const WindowPlacement& placement);
+
+// Windows: cloaks/uncloaks the window via DWMWA_CLOAK so D3D12 can present the first valid frame before reveal,
+// preventing white window flashes without deadlocking swapchain creation. No-op elsewhere.
+void SetWindowStartupCloak(void* native_handle, bool cloaked);
+void RequestPreShowStartupCloak(bool enable);
+
+// Windows: restores a relaunched game window if the handoff inherited a minimized state. No-op elsewhere.
+void CompleteLauncherHandoff(void* native_handle);
 
 struct PreShowResult {
   WindowPlacement startup;  // where the window was created
@@ -107,20 +142,5 @@ std::optional<PreShowResult> TakePreShowResult();
 
 // Starts a new instance with this run's command line plus `extra_args`.
 bool RelaunchSelf(std::wstring_view extra_args);
-
-// Feeds an Xbox controller to Dear ImGui while the launcher is open. The runtime's own input system only starts
-// with the game.
-class LauncherGamepad {
- public:
-  void Update(ImGuiIO& io);
-  void Release(ImGuiIO& io);
-
- private:
-  int pad_ = -1;
-  double next_scan_ = 0.0;
-#if !defined(_WIN32)
-  bool subsystem_ = false;
-#endif
-};
 
 }  // namespace crackdown

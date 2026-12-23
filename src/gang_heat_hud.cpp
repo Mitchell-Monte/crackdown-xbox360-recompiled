@@ -14,13 +14,12 @@
 
 #include <imgui.h>
 
-#include <rex/cvar.h>
-#include <rex/ui/flags.h>
-#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/ui_system.h>
 
 #include "aspect_ratio.h"
 #include "orb_map.h"
 #include "orb_map_rules.h"
+#include "setting_access.h"
 #include "settings.h"
 
 namespace crackdown {
@@ -52,21 +51,24 @@ ImU32 WithAlpha(int r, int g, int b, float alpha) {
   return IM_COL32(r, g, b, int(std::clamp(alpha, 0.0f, 1.0f) * 255.0f + 0.5f));
 }
 
-class GangHeatHud final : public rex::ui::ImGuiDialog {
+class GangHeatHud final : public rex::ui::DialogBase {
  public:
-  explicit GangHeatHud(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
+  bool Draw(ImGuiIO& io) override {
+    DrawStars(io);
+    return true;
+  }
 
- protected:
-  void OnDraw(ImGuiIO& io) override {
-    if (!REXCVAR_GET(crackdown_show_gang_stars)) return;
+ private:
+  void DrawStars(ImGuiIO& io) {
+    if (!crackdown::Settings().show_gang_stars.Get()) return;
     const GangHeat heat = LocalGangHeat();
     const bool gang_row = heat.stars > 0;
-    const bool agency_row = heat.agency_stars > 0 && REXCVAR_GET(crackdown_agency_heat);
+    const bool agency_row = heat.agency_stars > 0 && crackdown::Settings().agency_heat.Get();
     if ((!gang_row && !agency_row) || !orb_map::HudShowing()) return;
-    const AspectRatio aspect = ParseAspectRatio(REXCVAR_GET(crackdown_aspect_ratio));
+    const AspectRatio aspect = ParseAspectRatio(crackdown::Settings().aspect_ratio.Get());
     const orb_map::LayoutToWindow window = orb_map::MapLayoutToWindow(
         io.DisplaySize.x, io.DisplaySize.y, float(CanvasWidth(aspect)), float(kCanvasHeight),
-        REXCVAR_GET(present_letterbox));
+        SettingBool("present_letterbox"));
     if (window.scale_x <= 0.0f || window.scale_y <= 0.0f) return;
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     // Gang heat in the hunt icons' red; the Agency's heat in blue, on the row under it (or in its place).
@@ -77,7 +79,6 @@ class GangHeatHud final : public rex::ui::ImGuiDialog {
     }
   }
 
- private:
   struct Rgb {
     int r, g, b;
   };
@@ -114,10 +115,13 @@ class GangHeatHud final : public rex::ui::ImGuiDialog {
   }
 };
 
+GangHeatHud g_overlay;
+rex::ScopeGuard g_guard;
+
 }  // namespace
 
-void CreateGangHeatHud(rex::ui::ImGuiDrawer* drawer) {
-  new GangHeatHud(drawer);  // retained by the drawer for the session
-}
+void CreateGangHeatHud(rex::ui::IUISystem& ui) { g_guard = ui.AddDialog(g_overlay); }
+
+void DestroyGangHeatHud() { g_guard = {}; }
 
 }  // namespace crackdown

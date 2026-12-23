@@ -11,15 +11,18 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <spdlog/sinks/rotating_file_sink.h>
+#include <rex/logging/logger.h>
 
 #include "active_log.h"
 #include "crash_report.h"
+#include "diagnostics.h"
 #include "log_filter.h"
+#include "log_path.h"
 #include "session_log.h"
+#include "settings.h"
+#include "test_isolation.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -78,17 +81,26 @@ void WriteText(const std::filesystem::path& file, const std::string& text) {
 }
 
 void SetDetailedLogging(bool enabled) {
-  rex::cvar::SetFlagByName("crackdown_detailed_logging", enabled ? "true" : "false");
+  const bool stored = crackdown::Settings().detailed_logging.Set(enabled).has_value();
+  CHECK(stored);
   crackdown::ApplyDetailedLogging();
+}
+
+void StartSessionLog(const std::filesystem::path& dir, const char* name) {
+  const std::filesystem::path file = crackdown::CreateSessionLogFile(dir, name);
+  CHECK(!file.empty());
+  CHECK(crackdown::AttachSessionLog(file));
 }
 
 void TestClassification() {
   std::printf("Minimal mode keeps failures and first-line diagnostics\n");
-  using spdlog::level::debug;
-  using spdlog::level::err;
-  using spdlog::level::info;
-  using spdlog::level::trace;
-  using spdlog::level::warn;
+  using rex::log::Level;
+  constexpr Level debug = Level::kDebug;
+  constexpr Level dev = Level::kDev;
+  constexpr Level err = Level::kError;
+  constexpr Level info = Level::kInfo;
+  constexpr Level trace = Level::kTrace;
+  constexpr Level warn = Level::kWarn;
 
   CHECK(!crackdown::ShouldLogInMinimalMode(info, "core", "Launcher shown"));
   CHECK(!crackdown::ShouldLogInMinimalMode(info, "core", "Scheduling: high priority"));
@@ -97,13 +109,14 @@ void TestClassification() {
   CHECK(!crackdown::ShouldLogInMinimalMode(info, "krnl", "Function table initialized for module: code=..."));
   CHECK(!crackdown::ShouldLogInMinimalMode(debug, "core", "RexApp starting"));
   CHECK(!crackdown::ShouldLogInMinimalMode(trace, "core", "per-instruction detail"));
+  CHECK(!crackdown::ShouldLogInMinimalMode(dev, "core", "port detail"));
 
   CHECK(crackdown::ShouldLogInMinimalMode(warn, "core", "Window opened on another display"));
   CHECK(crackdown::ShouldLogInMinimalMode(err, "gpu", "Failed to create a Direct3D 12 device"));
-  CHECK(crackdown::ShouldLogInMinimalMode(spdlog::level::critical, "core", "fatal"));
+  CHECK(crackdown::ShouldLogInMinimalMode(Level::kCritical, "core", "fatal"));
 
   CHECK(crackdown::ShouldLogInMinimalMode(
-      info, "core", "Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)"));
+      info, "core", "Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.12.0)"));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "User data: C:\\game\\user_data"));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "Player settings: C:\\game\\user_data\\settings.toml"));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "Graphics card: Test GPU (adapter 0)"));
@@ -117,43 +130,95 @@ void TestClassification() {
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "SDL video driver: windows"));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "Windows crash reporting enabled for current log."));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "Execution complete"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[ONLINE] runtime begin guest=base content=1"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[XSESSION] open role=host"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[XNET] peer lost slot=2"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[NETPLAY] transport end generation=3"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[SIGNIN] title profile state=2"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[XFRIENDS] enumerator created friends=1"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[STARTUP] save step=2"));
+  CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "[XSTORAGE] upload unsupported result=1627 overlapped=true"));
+  CHECK(!crackdown::ShouldLogInMinimalMode(info, "core", "[ONLINEX] not an online line"));
   CHECK(crackdown::ShouldLogInMinimalMode(info, "core", "Window closing, shutting down..."));
 }
 
-void TestSettingValue(const std::filesystem::path& dir) {
-  std::printf("setting default, persistence and malformed fallback\n");
-  const std::filesystem::path file = dir / "settings.toml";
+void TestLogSizeCap(const std::filesystem::path& dir) {
+  std::printf("log_max_file_size_mb: past the cap only warnings and errors, past twice the cap nothing\n");
+  crackdown::DetachSessionLog();
+  CHECK(crackdown::Settings().log_max_file_size_mb.Set(1).has_value());
+  SetDetailedLogging(true);
+  StartSessionLog(dir, "crackdown_cap_test");
+  const std::filesystem::path file = crackdown::SessionLogFile();
+  CHECK(!file.empty());
 
-  rex::cvar::ResetToDefault("crackdown_detailed_logging");
-  CHECK(rex::cvar::GetFlagByName("crackdown_detailed_logging") == "true");
+  const std::string filler(900, 'x');
+  const auto write_until = [&](rex::log::Level level, uintmax_t bytes) {
+    REX_LOGGER().Flush();
+    for (int i = 0; i < 4000 && std::filesystem::file_size(file) < bytes; ++i) {
+      if (level == rex::log::Level::kWarn) {
+        REXLOG_WARN("cap filler {}", filler);
+      } else {
+        REXLOG_INFO("cap filler {}", filler);
+      }
+      if (i % 64 == 0) {
+        REX_LOGGER().Flush();
+      }
+    }
+    REX_LOGGER().Flush();
+  };
+
+  REXLOG_INFO("under cap info marker");
+  write_until(rex::log::Level::kInfo, 1024 * 1024 + 4096);
+  REXLOG_INFO("past cap info marker");
+  REXLOG_WARN("past cap warn marker");
+  REXLOG_ERROR("past cap error marker");
+  REX_LOGGER().Flush();
+  std::string log = ReadText(file);
+  CHECK(Has(log, "under cap info marker"));
+  CHECK(!Has(log, "past cap info marker"));
+  CHECK(Has(log, "past cap warn marker"));
+  CHECK(Has(log, "past cap error marker"));
+
+  write_until(rex::log::Level::kWarn, 2 * 1024 * 1024 + 4096);
+  REXLOG_WARN("past double cap warn marker");
+  REXLOG_ERROR("past double cap error marker");
+  REX_LOGGER().Flush();
+  log = ReadText(file);
+  CHECK(!Has(log, "past double cap warn marker"));
+  CHECK(!Has(log, "past double cap error marker"));
+  CHECK(std::filesystem::file_size(file) < 2 * 1024 * 1024 + 64 * 1024);
+
+  crackdown::DetachSessionLog();
+  CHECK(crackdown::Settings().log_max_file_size_mb.Set(0).has_value());
+  StartSessionLog(dir, "crackdown_uncapped_test");
+  const std::filesystem::path uncapped = crackdown::SessionLogFile();
+  write_until(rex::log::Level::kInfo, 1024 * 1024 + 4096);
+  REXLOG_INFO("uncapped info marker");
+  REX_LOGGER().Flush();
+  CHECK(Has(ReadText(uncapped), "uncapped info marker"));
+  crackdown::DetachSessionLog();
+  CHECK(crackdown::Settings().log_max_file_size_mb.Set(30).has_value());
+}
+
+void TestSettingValue() {
+  std::printf("setting default, runtime change and malformed fallback\n");
+  rex::SettingBase& setting = crackdown::Settings().detailed_logging;
+
+  CHECK(setting.GetDefaultText() == "true");
+  CHECK(setting.Reset().has_value());
   CHECK(crackdown::DetailedLoggingEnabled());
 
-  WriteText(file, "crackdown_detailed_logging = false\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("crackdown_detailed_logging") == "false");
+  CHECK(crackdown::Settings().detailed_logging.Set(false).has_value());
   CHECK(!crackdown::DetailedLoggingEnabled());
 
-  WriteText(file, "crackdown_detailed_logging = true\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("crackdown_detailed_logging") == "true");
+  CHECK(crackdown::Settings().detailed_logging.Set(true).has_value());
   CHECK(crackdown::DetailedLoggingEnabled());
 
-  rex::cvar::ResetToDefault("crackdown_detailed_logging");
-  WriteText(file, "# no detailed logging here\nwindow_width = 1280\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("crackdown_detailed_logging") == "true");
+  CHECK(!setting.SetText(rex::SettingLayer::kFile, "garbage").has_value());
   CHECK(crackdown::DetailedLoggingEnabled());
 
-  rex::cvar::ResetToDefault("crackdown_detailed_logging");
-  WriteText(file, "crackdown_detailed_logging = \"garbage\"\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("crackdown_detailed_logging") == "true");
-  CHECK(crackdown::DetailedLoggingEnabled());
 
-  rex::cvar::ResetToDefault("crackdown_detailed_logging");
-  WriteText(file, "crackdown_detailed_logging = 1\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("crackdown_detailed_logging") == "true");
+  CHECK(setting.Reset().has_value());
   CHECK(crackdown::DetailedLoggingEnabled());
 }
 
@@ -181,48 +246,23 @@ void TestCrashReportIndependent() {
   CHECK(Has(std::string(detailed, detailed_length), "Thread ID: 7"));
 }
 
-spdlog::sink_ptr RegistryFileSink() {
-  for (const rex::LogCategoryEntry& entry : rex::GetAllCategories()) {
-    if (!entry.logger) {
-      continue;
-    }
-    for (const spdlog::sink_ptr& sink : entry.logger->sinks()) {
-      const spdlog::sink_ptr unwrapped = crackdown::UnwrapLogSink(sink);
-      if (dynamic_cast<spdlog::sinks::rotating_file_sink_mt*>(unwrapped.get()) != nullptr) {
-        return unwrapped;
-      }
-    }
-  }
-  return {};
-}
-
 // One logging session: content filtering, then the session-log outcome when Detailed logging is
 // on (retained) and off (the exact active log is discarded, a decoy is left alone).
 void TestSessionLifecycle(const std::filesystem::path& dir) {
   std::printf("Detailed retains the session log, Minimal discards only the active log\n");
-  rex::LogConfig config;
-  config.app_name = "crackdown_session_test";
-  config.log_dir = dir.string();
-  config.default_level = spdlog::level::info;
-  rex::InitLogging(config);
-  REXLOG_INFO("Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)");
-  rex::FlushLogging();
+  StartSessionLog(dir, "crackdown_session_test");
+  REXLOG_INFO("Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.12.0)");
+  REX_LOGGER().Flush();
 
   const std::filesystem::path active = crackdown::ActiveLogFile();
   CHECK(!active.empty());
   CHECK(std::filesystem::exists(active));
 
-  spdlog::sink_ptr file = RegistryFileSink();
-  auto* rotating = dynamic_cast<spdlog::sinks::rotating_file_sink_mt*>(file.get());
-  CHECK(rotating != nullptr);
-  const size_t max_size = rotating ? rotating->get_max_size() : 0;
-  const size_t max_files = rotating ? rotating->get_max_files() : 0;
-
   SetDetailedLogging(true);
   CHECK(!crackdown::MinimalLogFilterInstalled());
   REXLOG_INFO("launcher detailed segment");
   REXLOG_INFO("ordinary detailed chatter one");
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
   CHECK(crackdown::ActiveLogFile() == active);
 
   SetDetailedLogging(false);
@@ -238,16 +278,15 @@ void TestSessionLifecycle(const std::filesystem::path& dir) {
 
   // Play starts the game without replacing the session's log or its file sink.
   CHECK(crackdown::ActiveLogFile() == active);
-  CHECK(RegistryFileSink() == file);
+  CHECK(!crackdown::AttachSessionLog(dir / "replacement.log"));
   REXLOG_INFO("game minimal segment");
 
   SetDetailedLogging(true);
   CHECK(!crackdown::MinimalLogFilterInstalled());
   REXLOG_INFO("game detailed segment");
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
 
   CHECK(crackdown::ActiveLogFile() == active);
-  CHECK(RegistryFileSink() == file);
   const std::string log = ReadText(active);
   CHECK(Has(log, "launcher detailed segment"));
   CHECK(!Has(log, "launcher minimal segment"));
@@ -261,8 +300,6 @@ void TestSessionLifecycle(const std::filesystem::path& dir) {
   CHECK(Has(log, "Graphics card: Test GPU"));
   CHECK(Has(log, "Internal render resolution:"));
   CHECK(Has(log, "Window: 1280x720"));
-  CHECK(rotating && rotating->get_max_size() == max_size && rotating->get_max_files() == max_files);
-  file.reset();
 
   // Detailed on: a clean finalization keeps the log.
   SetDetailedLogging(true);
@@ -390,11 +427,9 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     if (!inherited) {
       return 3;
     }
-    rex::LogConfig config;
-    const std::string inherited_path = inherited->string();
-    config.log_file = inherited_path.c_str();
-    config.default_level = spdlog::level::info;
-    rex::InitLogging(config);
+    if (!crackdown::AttachSessionLog(*inherited)) {
+      return 4;
+    }
     crackdown::InstallSessionLogCleanup();
     if (mode == L"handoff-crash-child") {
       SetDetailedLogging(false);
@@ -404,7 +439,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
       const std::filesystem::path active = crackdown::ActiveLogFile();
       const std::filesystem::path absolute = std::filesystem::absolute(active, ec);
       crackdown::InstallCrashReporting(Utf8(ec ? active : absolute).c_str());
-      rex::FlushLogging();
+      REX_LOGGER().Flush();
       RaiseException(0xC0000374u, 0, 0, nullptr);
     }
     SetDetailedLogging(true);
@@ -412,13 +447,9 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     return 0;
   }
 
-  rex::LogConfig config;
-  config.app_name = "crackdown_session_child";
-  config.log_dir = dir.string();
-  config.default_level = spdlog::level::info;
-  rex::InitLogging(config);
+  StartSessionLog(dir, "crackdown_session_child");
   SetDetailedLogging(false);
-  REXLOG_INFO("Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)");
+  REXLOG_INFO("Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.12.0)");
   REXLOG_WARN("pre-crash warning");
   REXLOG_INFO("Graphics card: Test GPU (adapter 0)");
   crackdown::InstallSessionLogCleanup();
@@ -448,7 +479,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     crackdown::FinalizeSessionLog();
     crackdown::FinalizeSessionLog();
     REXLOG_INFO("after finalization");
-    rex::FlushLogging();
+    REX_LOGGER().Flush();
     std::_Exit(0);
   }
   if (mode == L"stop-title") {
@@ -457,7 +488,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     crackdown::FinalizeSessionLog();
     REXLOG_INFO("Title terminated; hard-exiting process.");
     REXLOG_ERROR("XThread::StopTitleThreads: guest threads are still running; exiting");
-    rex::FlushLogging();
+    REX_LOGGER().Flush();
     std::_Exit(EXIT_FAILURE);
   }
   if (mode == L"hard-exit-detailed") {
@@ -465,7 +496,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     REXLOG_INFO("hard exit with detailed logging");
     crackdown::FinalizeSessionLog();
     REXLOG_INFO("after finalization");
-    rex::FlushLogging();
+    REX_LOGGER().Flush();
     std::_Exit(0);
   }
   if (mode == L"delete-fail") {
@@ -490,7 +521,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
   if (mode == L"transition-off-on") {
     SetDetailedLogging(false);
     REXLOG_INFO("launcher minimal segment");
-    REXLOG_INFO("Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)");
+    REXLOG_INFO("Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.12.0)");
     SetDetailedLogging(true);
     REXLOG_INFO("game detailed segment");
     return 0;
@@ -506,12 +537,26 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
   }
   if (mode == L"transition-off-on-off") {
     SetDetailedLogging(false);
-    REXLOG_INFO("Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)");
+    REXLOG_INFO("Crackdown port 0.4.0 (x86-64, Direct3D 12, ReXGlue SDK 0.12.0)");
     SetDetailedLogging(true);
     REXLOG_INFO("game detailed segment");
     SetDetailedLogging(false);
     REXLOG_INFO("game minimal segment");
     return 0;
+  }
+  if (mode == L"gpu-fatal") {
+    SetDetailedLogging(true);
+    std::error_code ec;
+    const std::filesystem::path active = crackdown::ActiveLogFile();
+    const std::filesystem::path absolute = std::filesystem::absolute(active, ec);
+    crackdown::InstallCrashReporting(Utf8(ec ? active : absolute).c_str());
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    crackdown::InstallRuntimeAbortReport();
+    std::thread([] {
+      SetThreadDescription(GetCurrentThread(), L"GPU Commands");
+      REXGPU_ERROR("D3D12 device removed: HRESULT 0x887A0006, DEVICE_HUNG");
+      REX_FATAL("D3D12 device lost in FenceWait (CheckSubmissionFence/wait): code=0x887A0005 reason=0x887A0006");
+    }).join();
   }
   if (mode == L"crash" || mode == L"crash-transition" || mode == L"crash-detailed") {
     if (mode == L"crash-detailed") {
@@ -529,7 +574,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     const std::filesystem::path active = crackdown::ActiveLogFile();
     const std::filesystem::path absolute = std::filesystem::absolute(active, ec);
     crackdown::InstallCrashReporting(Utf8(ec ? active : absolute).c_str());
-    rex::FlushLogging();
+    REX_LOGGER().Flush();
     RaiseException(0xC0000374u, 0, 0, nullptr);
   }
   return 0;
@@ -579,7 +624,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(text, "CRASH REPORT"));
   CHECK(Has(text, "Exception code: 0xC0000374 (STATUS_HEAP_CORRUPTION)"));
   CHECK(!AnyFile(crash, "crash-", ".txt"));
-  CHECK(!AnyFile(crash, "", ".dmp"));
+  CHECK(AnyFile(crash, "", ".dmp"));
 
   const std::filesystem::path crash_detailed = root / "child_crash_detailed";
   std::filesystem::create_directories(crash_detailed);
@@ -591,7 +636,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(crash_detailed_text, "detailed pre-crash context"));
   CHECK(Has(crash_detailed_text, "CRASH REPORT"));
   CHECK(!AnyFile(crash_detailed, "crash-", ".txt"));
-  CHECK(!AnyFile(crash_detailed, "", ".dmp"));
+  CHECK(AnyFile(crash_detailed, "", ".dmp"));
 
   const std::filesystem::path on_off = root / "child_on_off";
   std::filesystem::create_directories(on_off);
@@ -635,7 +680,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(crash_transition_text, "CRASH REPORT"));
   CHECK(!Has(crash_transition_text, "game minimal segment"));
   CHECK(!AnyFile(crash_transition, "crash-", ".txt"));
-  CHECK(!AnyFile(crash_transition, "", ".dmp"));
+  CHECK(AnyFile(crash_transition, "", ".dmp"));
 
   // The launcher hands its Detailed-off session to the replacement process: the parent must not
   // delete the shared log, and the child appends to the same file instead of allocating another.
@@ -655,7 +700,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   const std::filesystem::path handoff_crash = root / "child_handoff_crash";
   std::filesystem::create_directories(handoff_crash);
   CHECK(RunChild(L"--child handoff-crash-parent \"" + handoff_crash.wstring() + L"\"") == 0);
-  CHECK(WaitForLogText(handoff_crash, "CRASH REPORT"));
+  CHECK(WaitForLogText(handoff_crash, "Minidump:"));
   const std::filesystem::path handoff_crash_log = OnlyLog(handoff_crash);
   CHECK(!handoff_crash_log.empty());
   const std::string handoff_crash_text = handoff_crash_log.empty() ? std::string() : ReadText(handoff_crash_log);
@@ -664,9 +709,21 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(handoff_crash_text, "Exception code: 0xC0000374 (STATUS_HEAP_CORRUPTION)"));
   CHECK(CountOfLogFiles(handoff_crash) == 1);
   CHECK(!AnyFile(handoff_crash, "crash-", ".txt"));
-  CHECK(!AnyFile(handoff_crash, "", ".dmp"));
+  CHECK(AnyFile(handoff_crash, "", ".dmp"));
+
+  const std::filesystem::path gpu_fatal = root / "child_gpu_fatal";
+  std::filesystem::create_directories(gpu_fatal);
+  CHECK(RunChild(L"--child gpu-fatal \"" + gpu_fatal.wstring() + L"\"") == 3u);
+  const std::filesystem::path gpu_fatal_log = OnlyLog(gpu_fatal);
+  CHECK(!gpu_fatal_log.empty());
+  const std::string gpu_fatal_text = gpu_fatal_log.empty() ? std::string() : ReadText(gpu_fatal_log);
+  CHECK(Has(gpu_fatal_text, "Last critical message: [GPU Commands] D3D12 device lost in FenceWait"));
+  CHECK(Has(gpu_fatal_text, "gpu t"));
+  CHECK(Has(gpu_fatal_text, "] D3D12 device removed: HRESULT 0x887A0006"));
+  CHECK(AnyFile(gpu_fatal, "", ".dmp"));
 
   std::error_code ec;
+  std::filesystem::remove_all(root / "child_gpu_fatal", ec);
   std::filesystem::remove_all(root / "child_clean", ec);
   std::filesystem::remove_all(root / "child_hard_exit", ec);
   std::filesystem::remove_all(root / "child_stop_title", ec);
@@ -688,7 +745,9 @@ void TestChildProcesses(const std::filesystem::path& root) {
 void TestWiring() {
   std::printf("setting, About page and lifecycle wiring\n");
   const std::string filter = ReadSource("log_filter.cpp");
-  CHECK(Has(filter, "REXCVAR_DEFINE_BOOL(crackdown_detailed_logging, true"));
+  CHECK(Has(filter, "Settings().detailed_logging.Get()"));
+  CHECK(Has(filter, "LogFileSink::Open"));
+  CHECK(Has(filter, "REX_LOGGER().AddSink"));
   CHECK(Has(filter, "Windows crash reporting enabled for current log."));
   CHECK(Has(filter, "Crackdown port "));
 
@@ -697,14 +756,13 @@ void TestWiring() {
         Has(settings, "    \"crackdown_detailed_logging\",\r\n"));
 
   const std::string header = ReadSource("settings.h");
-  CHECK(Has(header, "REXCVAR_DECLARE(bool, crackdown_detailed_logging);"));
+  CHECK(Has(header, "REX_SETTING(bool, detailed_logging, true"));
 
   const std::string launcher = ReadSource("launcher.cpp");
   CHECK(Has(launcher, "ui.Heading(\"Diagnostics\")"));
   CHECK(Has(launcher, "ui.Toggle(\"Detailed logging\""));
   CHECK(Has(launcher, "Keeps logs for normal sessions. Crash diagnostics are always preserved."));
-  CHECK(Has(launcher, "\"crackdown_detailed_logging\", true)"));
-  CHECK(Has(launcher, "rex::cvar::SetFlagByName(\"crackdown_detailed_logging\""));
+  CHECK(Has(launcher, "crackdown_detailed_logging"));
   CHECK(Has(launcher, "ApplyDetailedLogging();"));
   CHECK(Has(launcher, "Open logs folder"));
 
@@ -712,7 +770,8 @@ void TestWiring() {
   CHECK(Has(session, "crackdown::ActiveLogFile()") || Has(session, "ActiveLogFile()"));
   CHECK(Has(session, "DetailedLoggingEnabled()"));
   CHECK(Has(session, "CRASH REPORT"));
-  CHECK(Has(session, "DetachFileSink()"));
+  CHECK(Has(session, "DetachSessionLog()"));
+  CHECK(!Has(session, "rex::DetachFileSink"));
   CHECK(Has(session, "CRACKDOWN_SESSION_LOG"));
   CHECK(Has(session, "CRACKDOWN_SESSION_PARENT"));
   CHECK(Has(session, "BeginSessionLogHandoff"));
@@ -727,7 +786,7 @@ void TestWiring() {
   CHECK(Has(app, "crackdown::InstallSessionLogCleanup();"));
   CHECK(Has(app, "crackdown::FinalizeSessionLog();"));
   CHECK(Has(app, "crackdown::TakeInheritedSessionLog()"));
-  CHECK(Has(app, "SetFlagFromCommandLine(\"log_file\""));
+  CHECK(Has(app, "crackdown::AttachSessionLog("));
   CHECK(Has(app, "crackdown::LoadPlayerSettings("));
   CHECK(!Has(app, "crash-"));
   CHECK(!Has(app, ".dmp"));
@@ -737,20 +796,23 @@ void TestWiring() {
   CHECK(Has(platform, "BeginSessionLogHandoff();"));
   CHECK(Has(platform, "CancelSessionLogHandoff();"));
 
-  const std::string closing = FunctionBody(app, "void OnClosing(");
-  CHECK(Has(closing, "HardExitFromUIThread();"));
+  const size_t closing_at = app.find("case Type::kClosing:");
+  CHECK(closing_at != std::string::npos);
+  const std::string closing = app.substr(closing_at, app.find("break;", closing_at) - closing_at);
+  CHECK(Has(closing, "BeginShutdown();"));
   CHECK(!Has(closing, "TerminateTitle"));
   CHECK(!Has(closing, "StopTitleThreads"));
 
-  const std::string hard_exit = FunctionBody(app, "void HardExitFromUIThread(");
-  CHECK(Has(hard_exit, "crackdown::FinalizeSessionLog();"));
-  CHECK(Has(hard_exit, "rex::FlushLogging();"));
-  CHECK(Has(hard_exit, "std::_Exit(0);"));
-  CHECK(!Has(hard_exit, "TerminateTitle"));
-  CHECK(!Has(hard_exit, "StopTitleThreads"));
+  const std::string begin_shutdown = FunctionBody(app, "void BeginShutdown(");
+  CHECK(Has(begin_shutdown, "rex::app::RequestShutdown(0);"));
+  CHECK(Has(begin_shutdown, "crackdown::FinalizeSessionLog();"));
+  CHECK(Has(begin_shutdown, "REX_LOGGER().Flush();"));
+  CHECK(Has(begin_shutdown, "std::_Exit(1);"));
+  CHECK(!Has(begin_shutdown, "TerminateTitle"));
+  CHECK(!Has(begin_shutdown, "StopTitleThreads"));
 
-  const std::string shutdown = FunctionBody(app, "void OnShutdown(");
-  CHECK(Has(shutdown, "crackdown::FinalizeSessionLog();"));
+  const std::string release = FunctionBody(app, "void OnRelease(");
+  CHECK(Has(release, "crackdown::FinalizeSessionLog();"));
 }
 
 }  // namespace
@@ -770,23 +832,25 @@ int main() {
   }
 #endif
 
-  std::error_code ec;
-  const std::filesystem::path dir =
-      std::filesystem::temp_directory_path(ec) / "crackdown_log_filter_tests";
-  std::filesystem::remove_all(dir, ec);
-  std::filesystem::create_directories(dir, ec);
+  auto iso = crackdown::test_isolation::IsolatedTempDir::Create("crackdown_log_filter_tests");
+  if (!iso.ok()) {
+    std::printf("FAIL: could not create isolated temp directory: %s\n", iso.error().c_str());
+    return 1;
+  }
+  const std::filesystem::path dir = iso.path();
 
   TestClassification();
-  TestSettingValue(dir);
+  TestSettingValue();
   TestCrashReportIndependent();
   TestSessionLifecycle(dir);
   TestMissingAndRepeatedFinalization();
+  TestLogSizeCap(dir);
 #if defined(_WIN32)
   TestChildProcesses(dir);
 #endif
   TestWiring();
 
-  std::filesystem::remove_all(dir, ec);
+  iso.SafeCleanup();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

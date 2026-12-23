@@ -24,28 +24,20 @@
 #include <unordered_map>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
 #include "settings.h"
 
-REXCVAR_DEFINE_INT32(crackdown_crowd_density, 100, "Crackdown",
-                     "Pedestrian density in percent of the original: 25 to 2000 (above 500 needs crackdown_crowd_cap above 1500)");
-REXCVAR_DEFINE_INT32(crackdown_traffic_density, 100, "Crackdown",
-                     "Traffic density in percent of the original: 25 to 1000");
-REXCVAR_DEFINE_INT32(crackdown_traffic_cars, 0, "Crackdown",
-                     "Traffic: cars the city keeps on the road (0 = use crackdown_traffic_density; the game stops near 32; "
-                     "must match on both co-op copies)").range(0, 1000);
 
 namespace crackdown {
 
-int CrowdDensityPercent() { return std::clamp(REXCVAR_GET(crackdown_crowd_density), 25, 2000); }
-int TrafficDensityPercent() { return std::clamp(REXCVAR_GET(crackdown_traffic_density), 25, 1000); }
+int CrowdDensityPercent() { return std::clamp(crackdown::Settings().crowd_density.Get(), 25, 2000); }
+int TrafficDensityPercent() { return std::clamp(crackdown::Settings().traffic_density.Get(), 25, 1000); }
 
 namespace {
 constexpr uint32_t kControllerModeOffset = 1546;
@@ -147,7 +139,7 @@ void ScaleTrafficTuning(uint8_t* base, int percent) {
     // With a fixed car count: the caps +32/+33/+34 are for the gang and Agency kinds, which spawn first; opened up
     // they took every free vehicle and left no civilian cars, so they stay as shipped and the rest goes to civilians.
     // Spawn attempts per update go to 10x.
-    const int cars = REXCVAR_GET(crackdown_traffic_cars);
+    const int cars = crackdown::Settings().traffic_cars.Get();
     const int orig = int(g_traffic_original[i]);
     int wanted;
     if (cars > 0) {
@@ -192,7 +184,7 @@ void LogStatus(uint8_t* base) {
 // the spawn controller.
 void crackdown_crowd_density_scale(PPCRegister& target, PPCRegister& controller) {
   using namespace crackdown;
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   const uint32_t object = uint32_t(controller.u64);
   const uint16_t mode = LoadBE16(base, object + kControllerModeOffset);
   const bool pedestrians = mode == kPedestrianMode;
@@ -220,12 +212,12 @@ void crackdown_crowd_density_scale(PPCRegister& target, PPCRegister& controller)
 // number of traffic cars the city wants before the cars already out are subtracted.
 void crackdown_traffic_target_scale(PPCRegister& target) {
   using namespace crackdown;
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   const int percent = TrafficDensityPercent();
   ScaleTrafficTuning(base, percent);
   const int32_t original = int32_t(target.u32);
   int32_t scaled = original;
-  const int32_t cars = REXCVAR_GET(crackdown_traffic_cars);
+  const int32_t cars = crackdown::Settings().traffic_cars.Get();
   if (cars > 0) {
     // A fixed number of cars instead of a multiple of the stock target, which falls to 0 once about 32 are out.
     scaled = cars;
@@ -259,7 +251,7 @@ void crackdown_traffic_pool_free(PPCRegister& r3, PPCRegister& r27, PPCRegister&
                           .count();
   int64_t prev = last.load(std::memory_order_relaxed);
   if (now - prev < 10000 || !last.compare_exchange_strong(prev, now) || logs.fetch_add(1) >= 2000) return;
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   REXLOG_INFO("[TRAFFIC] still wanted {} (kinds out {} / {}), vehicle pools free {} and {}; ring pools used:{}",
               int32_t(r29.u32), r28.u32, r27.u32, int32_t(r31.u32), int32_t(r3.u32), crackdown::RingPoolUsage(base));
 }
@@ -269,7 +261,7 @@ void crackdown_traffic_pool_free(PPCRegister& r3, PPCRegister& r27, PPCRegister&
 // and capped by r7. With a big crackdown_traffic_cars the +29 tuning (up to 255) pushes the zone target past 255, the
 // byte wraps to a small number and traffic stops near 70 cars. Same arithmetic here, saturating at 255 instead.
 void crackdown::hooks::CivilianCarTarget(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  if (REXCVAR_GET(crackdown_traffic_cars) <= 0) {
+  if (crackdown::Settings().traffic_cars.Get() <= 0) {
     original(ctx, base);
     return;
   }
@@ -299,14 +291,11 @@ void crackdown::hooks::CivilianCarTarget(PPCContext& ctx, uint8_t* base, GuestFu
 // the type's capacity (record +4), and both the traffic spawner (free count sub_823D3840 = capacity - in use) and the
 // creation gate (sub_823D3790, from sub_823DAE30) check it. Around 30 traffic cars fill the smaller pool. Scaling the
 // capacity lets more be made; the instances are created on demand. Both co-op copies must use the same value.
-REXCVAR_DEFINE_INT32(crackdown_object_pool_scale, 100, "Crackdown",
-                     "Object pools (cars and their drivers) in percent of the original budget: 100 to 500 "
-                     "(must match on both co-op copies)").range(100, 500);
 
 void crackdown::hooks::ObjectPoolCapacity(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t type = ctx.r4.u32;
   original(ctx, base);
-  const int scale = std::clamp(REXCVAR_GET(crackdown_object_pool_scale), 100, 500);
+  const int scale = std::clamp(crackdown::Settings().object_pool_scale.Get(), 100, 500);
   const uint32_t capacity = ctx.r3.u32;
   if (scale != 100 && capacity > 0 && capacity < 100000) {
     ctx.r3.u64 = uint64_t(capacity) * uint64_t(scale) / 100;
@@ -578,10 +567,6 @@ void crackdown::hooks::VehicleDeferred(PPCContext& ctx, uint8_t* base, GuestFunc
 // Pooled factories (sub_823DB4F8, cap in r5 stored at factory +4) keep live + parked instances under that cap; a new
 // one is only made (sub_823DB988 -> sub_823D2C30) while there is room. Built at boot with caps 32 (vehicles), 166 and
 // 152. With the cap at 32, traffic stalls near 30 cars however many spots and pool budget it gets.
-REXCVAR_DEFINE_INT32(crackdown_vehicle_instances, 0, "Crackdown",
-                     "Vehicles that can exist at once: 0 keeps the original 32, else 32 to 255 (256 wraps a byte count to 0 and stops traffic; needs a restart, "
-                     "must match on both co-op copies)")
-    .range(0, 255);
 
 namespace {
 std::atomic<uint32_t> g_vehicle_factory{0};
@@ -610,7 +595,7 @@ std::atomic<uint32_t> g_pools_moved{0};  // bit per kVehiclePools entry
 std::string crackdown::RingPoolUsage(uint8_t* base) {
   std::string s;
   for (const RingPool& pool : kVehiclePools) {
-    s += fmt::format(" {:08X} {}/{}", pool.address, guest::Load32(base, pool.address + 8),
+    s += std::format(" {:08X} {}/{}", pool.address, guest::Load32(base, pool.address + 8),
                      guest::Load32(base, pool.address + 4));
   }
   return s;
@@ -637,7 +622,7 @@ void GrowVehiclePools(uint8_t* base, uint32_t vehicles) {
     const uint32_t n = pool.cap / 32 * vehicles;
     const uint32_t ring_bytes = (n * 4 + 127) & ~127u;
     const uint32_t block =
-        rex::system::kernel_state()->memory()->SystemHeapAlloc(ring_bytes + n * pool.item_size, 0x1000);  // zeroed
+        (&REX_RUNTIME()->GetGuestHeap())->SystemHeapAlloc(ring_bytes + n * pool.item_size, 0x1000);  // zeroed
     if (block == 0) {
       REXLOG_WARN("[POOL] ring pool 0x{:08X}: no memory for {}; left alone", a, n);
       continue;
@@ -655,7 +640,7 @@ void GrowVehiclePools(uint8_t* base, uint32_t vehicles) {
 
 void crackdown::hooks::PooledFactoryInit(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t cap = ctx.r5.u32;
-  const int want = REXCVAR_GET(crackdown_vehicle_instances);
+  const int want = crackdown::Settings().vehicle_instances.Get();
   // The cap also sizes the factory's slot table (sub_82667DA0 on +12), so it has to be raised here, at boot.
   if (cap == 32 && want > 32) ctx.r5.u64 = uint32_t(std::min(want, 255));
   original(ctx, base);
@@ -672,7 +657,7 @@ void crackdown::hooks::PooledFactoryInit(PPCContext& ctx, uint8_t* base, GuestFu
 // reset runs once per 32 to park that many; the bigger cap goes back once it is done.
 void crackdown::hooks::VehicleFactoryReset(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t factory = ctx.r3.u32;
-  const int want = REXCVAR_GET(crackdown_vehicle_instances);
+  const int want = crackdown::Settings().vehicle_instances.Get();
   if (factory == 0 || factory != g_vehicle_factory || want <= 32) {
     original(ctx, base);
     return;
@@ -712,7 +697,7 @@ void crackdown::hooks::RingPoolEmpty(PPCContext& ctx, uint8_t* base, GuestFuncti
 // so it is raised with the vehicle cap.
 void crackdown::hooks::FactoryInit(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   constexpr uint32_t kVehicleSidekick = 0x82EF4D38;
-  const int want = REXCVAR_GET(crackdown_vehicle_instances);
+  const int want = crackdown::Settings().vehicle_instances.Get();
   const bool raise = ctx.r3.u32 == kVehicleSidekick && ctx.r5.u32 == 32 && want > 32;
   if (raise) ctx.r5.u64 = uint32_t(std::min(want, 255));
   const uint32_t factory = ctx.r3.u32;
@@ -885,10 +870,6 @@ void crackdown::hooks::VehicleTeardown(PPCContext& ctx, uint8_t* base, GuestFunc
 // pedestrians and everything else keep 100 m. Seated drivers are never demoted there, so they ride along.
 // Bench, 64 vehicles: 150 m keeps all 64 alive (~45 within 100 m, stock ~15), no churn, low 1% fps up from 21 to 31.
 // Runs on the game thread, so co-op copies with the same value stay identical.
-REXCVAR_DEFINE_INT32(crackdown_traffic_radius, 0, "Crackdown",
-                     "Traffic cars stay alive within this many metres of the camera: 0 keeps the original 100 "
-                     "(must match on both co-op copies)")
-    .range(0, 400);
 
 namespace crackdown {
 namespace {
@@ -899,7 +880,7 @@ constexpr uint32_t kVehicleTypeGlobal = 0x830C5210;
 }  // namespace crackdown
 
 void crackdown::hooks::TrafficRangeCheck(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  const int radius = REXCVAR_GET(crackdown_traffic_radius);
+  const int radius = crackdown::Settings().traffic_radius.Get();
   const uint32_t node = ctx.r4.u32;
   if (radius <= 0 || !guest::Plausible(node)) {
     original(ctx, base);
@@ -957,7 +938,7 @@ void crackdown::hooks::TraceDump(const char* why) {
   if (dumps.fetch_add(1) >= 3) return;
   std::string s;
   for (const auto& e : t_trace) {
-    if (e.status == 0xFFFFFFFFu || e.ret == 0) s += fmt::format(" {:08X}/d{}/r{:X}/s{:X}", e.addr, e.depth, e.ret, e.status);
+    if (e.status == 0xFFFFFFFFu || e.ret == 0) s += std::format(" {:08X}/d{}/r{:X}/s{:X}", e.addr, e.depth, e.ret, e.status);
   }
   REXLOG_INFO("[POOL] trace ({}, {} calls):{}", why, t_trace.size(), s);
 }
@@ -986,7 +967,7 @@ void GrowTransformPool(uint8_t* base, uint32_t pool, uint32_t extra) {
   }
   const uint32_t n = cap + extra;
   const uint32_t ring_bytes = (n * 4 + 127) & ~127u;
-  const uint32_t block = rex::system::kernel_state()->memory()->SystemHeapAlloc(
+  const uint32_t block = (&REX_RUNTIME()->GetGuestHeap())->SystemHeapAlloc(
       ring_bytes + extra * kTransformNodeSize, 0x1000);  // zeroed
   if (block == 0) {
     REXLOG_WARN("[POOL] transform pool 0x{:08X}: no memory for {} more nodes; left alone", pool, extra);
@@ -1012,7 +993,7 @@ void GrowTransformPool(uint8_t* base, uint32_t pool, uint32_t extra) {
 void crackdown::hooks::TransformPoolAlloc(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   if (!g_transform_pool_checked.load(std::memory_order_relaxed)) {
     const uint32_t pool = ctx.r3.u32;
-    const int want = REXCVAR_GET(crackdown_vehicle_instances);
+    const int want = crackdown::Settings().vehicle_instances.Get();
     if (pool != 0 && pool == guest::Load32(base, kTransformPoolGlobal)) {
       g_transform_pool_checked = true;
       if (want > 32) GrowTransformPool(base, pool, uint32_t(std::min(want, 255) - 32) * 384);

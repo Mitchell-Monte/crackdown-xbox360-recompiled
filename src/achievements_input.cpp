@@ -15,22 +15,22 @@
 #include <mutex>
 #include <utility>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
+#include <rex/ppc/hook.h>
+#include <rex/memory/mapped_ptr.h>
+#include <rex/logging/log_category.h>
 
 #include "achievements_overlay_rules.h"
 #include "cheat_hooks.h"
 #include "cheat_menu_input.h"
+#include "controller_pin.h"
 #include "guest_hooks.h"
+#include "pinned_pad_call.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
 #include "skip_intro.h"
 
-REXCVAR_DEFINE_BOOL(crackdown_test_autoplay, false, "Crackdown", "Testing: co-op autoplay (walk, lock on, fire)");
-REXCVAR_DEFINE_STRING(crackdown_test_autocoop, "", "Crackdown", "Testing: menu script run on the pad from the title screen");
-REXCVAR_DEFINE_INT32(crackdown_test_autoplay_tick, 1800, "Crackdown", "Testing: autoplay start tick");
+#include "input_context.h"
+#include "settings.h"
 
 namespace crackdown {
 void BenchInput(uint8_t* base, uint32_t state);
@@ -45,24 +45,24 @@ AchievementsOverlayGate g_gate;  // guarded by g_gate_mutex
 std::function<void()> g_close_request;
 std::atomic<float> g_scroll_axis{0.0f};
 
-uint16_t LoadBE16(const uint8_t* base, uint32_t addr) {
+uint16_t LoadBE16(uint8_t* base, uint32_t addr) {
   uint16_t value;
-  std::memcpy(&value, base + addr, sizeof(value));
+  std::memcpy(&value, rex::memory::GuestPtr<const uint8_t*>(base, addr), sizeof(value));
   return std::byteswap(value);
 }
 
 void StoreBE16(uint8_t* base, uint32_t addr, uint16_t value) {
   value = std::byteswap(value);
-  std::memcpy(base + addr, &value, sizeof(value));
+  std::memcpy(rex::memory::GuestPtr<uint8_t*>(base, addr), &value, sizeof(value));
 }
 
 // Test-only autoplay: from crackdown_test_autoplay_tick of a live co-op session, the local pad walks, turns, jumps,
 // holds lock-on and fires in bursts, so a playtest needs no hands and no window focus.
 void Autoplay(uint8_t* base, uint32_t state) {
-  if (!REXCVAR_GET(crackdown_test_autoplay) || guest::Load32(base, Layout().coop_session) == 0) return;
+  if (!crackdown::Settings().test_autoplay.Get() || guest::Load32(base, Layout().coop_session) == 0) return;
   const uint32_t timing = guest::Load32(base, Layout().timing_object);
   if (!guest::Plausible(timing) ||
-      int64_t(guest::Load32(base, timing + 16)) < REXCVAR_GET(crackdown_test_autoplay_tick)) {
+      int64_t(guest::Load32(base, timing + 16)) < crackdown::Settings().test_autoplay_tick.Get()) {
     return;
   }
   static uint32_t frame = 0;
@@ -113,7 +113,7 @@ void AutoCoop(uint8_t* base, uint32_t state) {
   static std::chrono::steady_clock::time_point last;
   if (!parsed) {
     parsed = true;
-    std::stringstream in(REXCVAR_GET(crackdown_test_autocoop));
+    std::stringstream in(crackdown::Settings().test_autocoop.Get());
     for (std::string tok; std::getline(in, tok, ',');) {
       if (!tok.empty()) steps.push_back(tok);
     }
@@ -178,11 +178,11 @@ void AutoCoop(uint8_t* base, uint32_t state) {
 // Test-only: log each pad read around the autoplay start, to see when each copy feeds its input.
 void LogPadRead(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t state) {
   static int logged = 0;
-  if (!REXCVAR_GET(crackdown_test_autoplay) || logged >= 300 || guest::Load32(base, Layout().coop_session) == 0) return;
+  if (!crackdown::Settings().test_autoplay.Get() || logged >= 300 || guest::Load32(base, Layout().coop_session) == 0) return;
   const uint32_t timing = guest::Load32(base, Layout().timing_object);
   if (!guest::Plausible(timing)) return;
   const int64_t tick = guest::Load32(base, timing + 16);
-  const int64_t start = REXCVAR_GET(crackdown_test_autoplay_tick);
+  const int64_t start = crackdown::Settings().test_autoplay_tick.Get();
   if (tick < start - 3 || tick > start + 12) return;
   ++logged;
   const uint32_t g = state + kInputStateGamepadOffset;
@@ -241,11 +241,26 @@ void FilterGuestInput(PPCContext& ctx, uint8_t* base, uint32_t user, uint32_t st
   g_scroll_axis.store(verdict.scroll, std::memory_order_relaxed);
   if (verdict.close && g_close_request) g_close_request();
   if (verdict.hide_input) {
-    std::memset(base + state + kInputStateGamepadOffset, 0, kInputStateGamepadSize);
+    std::memset(rex::memory::GuestPtr<uint8_t*>(base, state + kInputStateGamepadOffset), 0, kInputStateGamepadSize);
   } else if (verdict.clear_b) {
     StoreBE16(base, state + kInputStateGamepadOffset, buttons & ~kXinputButtonB);
   }
 }
+
+}  // namespace
+
+// Runs one of the game's XInput wrappers (r3 user) on the pad pinned to this copy.
+void CallForPinnedPad(PPCContext& ctx, uint8_t* base, hooks::GuestFunction original) {
+  const int slot = PinnedPadSlot(crackdown::Settings().controller.Get(), ctx.r3.u32);
+  if (slot < 0) {
+    ctx.r3.u64 = kErrorDeviceNotConnected;
+    return;
+  }
+  ctx.r3.u64 = uint32_t(slot);
+  original(ctx, base);
+}
+
+namespace {
 
 bool AutoCoopFinishedImpl() { return g_autocoop_done.load(std::memory_order_relaxed); }
 
@@ -274,13 +289,26 @@ void SetAchievementsModal(bool modal) {
 
 float AchievementsScrollAxis() { return g_scroll_axis.load(std::memory_order_relaxed); }
 
+bool AchievementsHoldInput() {
+  std::lock_guard lock(g_gate_mutex);
+  return g_gate.HoldsInput();
+}
+
 }  // namespace crackdown
 
 // The game's XInputGetState wrapper: r3 is the user, r4 the state, and it passes flags 0 to XamInputGetState.
+// The game's XInputGetCapabilities and XInputSetState wrappers (r3 user).
+void crackdown::hooks::PinnedPadCall(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  crackdown::CallForPinnedPad(ctx, base, original);
+}
+
 void crackdown::hooks::FilterPadState(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t user = ctx.r3.u32;
   const uint32_t state = ctx.r4.u32;
-  original(ctx, base);
+  if (user == 0) {
+    crackdown::input_context::BeforeTitlePadRead(base);
+  }
+  crackdown::CallForPinnedPad(ctx, base, original);
   if (state && ctx.r3.u32 == 0) {
     crackdown::cheats::FilterMenuInput(base, user, state);
   }
@@ -292,9 +320,10 @@ void crackdown::hooks::FilterPadState(PPCContext& ctx, uint8_t* base, GuestFunct
 
 // The game's XInputGetKeystroke wrapper (r3 user, r4 reserved, r5 XINPUT_KEYSTROKE): when the real queue is empty,
 // hand out the auto-start's synthetic presses.
-void crackdown::hooks::FilterKeystroke(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+void crackdown::TitleKeystroke(PPCContext& ctx, uint8_t* base, hooks::GuestFunction original) {
   const uint32_t out = ctx.r5.u32;
-  original(ctx, base);
+  crackdown::CallForPinnedPad(ctx, base, original);
+  if (ctx.r3.u32 == 0 && out && crackdown::Settings().controller.Get() >= 0) base[out + 6] = 0;  // the title's user
   if (ctx.r3.u32 == 0 || !out) return;
   uint16_t vk = 0, flags = 0;
   if (!crackdown::PopKey(vk, flags) || vk == 0) return;

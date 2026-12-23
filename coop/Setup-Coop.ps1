@@ -56,44 +56,27 @@ if (Test-Path $game) {
   cmd /c mklink /J "`"$game`"" "`"$(Join-Path $a 'game')`"" | Out-Null
 }
 
-# Sets key = value in a toml file (strings must carry their quotes).
-function Set-Toml([string]$path, [string]$key, [string]$value) {
-  $text = if (Test-Path $path) { [IO.File]::ReadAllText($path) } else { '' }
-  $pattern = "(?m)^\s*$([regex]::Escape($key))\s*=.*$"
-  if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, "$key = $value") }
-  else {
-    if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $text += "`n" }
-    $text += "$key = $value`n"
-  }
-  [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
-}
+. (Join-Path $root 'CoopToml.ps1')
 
-# System Link: each copy is its own console on this PC. B gets its own profile.
-foreach ($copy in $a, $b) {
-  Set-Toml (Join-Path $copy 'crackdown.toml') 'systemlink' '"local"'
-  Set-Toml (Join-Path $copy 'crackdown.toml') 'systemlink_peers' '2'
-}
-Set-Toml (Join-Path $a 'crackdown.toml') 'systemlink_instance' '1'
-Set-Toml (Join-Path $b 'crackdown.toml') 'systemlink_instance' '2'
-Set-Toml (Join-Path $b 'crackdown.toml') 'profile_xuid' '"B13EBABEBABEBA02"'
-Set-Toml (Join-Path $b 'crackdown.toml') 'profile_name' '"Player 2"'
+# Player 2's name. The two copies find each other over the port's Local Network co-op, which needs no setting.
+Set-Toml (Join-Path $b 'user_data\settings.toml') 'kernel.local_player_1_name' '"Player 2"'
 
 # Player settings: controller and the co-op defaults. Both copies must use the same world settings.
 foreach ($pair in @(@('A', '0'), @('B', '1'))) {
   $toml = Join-Path $root "$($pair[0])\user_data\settings.toml"
-  Set-Toml $toml 'crackdown_controller' $pair[1]
-  Set-Toml $toml 'crackdown_launcher' 'false'
-  Set-Toml $toml 'crackdown_skip_intro' 'true'
-  Set-Toml $toml 'crackdown_crowd_coop_box' 'true'
+  Set-Toml $toml 'crackdown.controller' $pair[1]
+  Set-Toml $toml 'crackdown.launcher' 'false'
+  Set-Toml $toml 'crackdown.skip_intro' 'true'
+  Set-Toml $toml 'crackdown.crowd_coop_box' 'true'
 }
 # World settings B must share with A (the car settings decide how many cars both games build).
-$keys = 'crackdown_crowd_density', 'crackdown_explosion_size', 'crackdown_crowd_cap',
-  'crackdown_traffic_density', 'crackdown_vehicle_instances', 'crackdown_traffic_cars', 'crackdown_object_pool_scale',
-  'crackdown_traffic_radius', 'crackdown_gpu_ring_mb'
+$keys = 'crackdown.crowd_density', 'crackdown.explosion_size', 'crackdown.crowd_cap',
+  'crackdown.traffic_density', 'crackdown.vehicle_instances', 'crackdown.traffic_cars', 'crackdown.object_pool_scale',
+  'crackdown.traffic_radius', 'crackdown.gpu_ring_mb'
 $aSettings = Join-Path $a 'user_data\settings.toml'
-$aText = if (Test-Path $aSettings) { [IO.File]::ReadAllText($aSettings) } else { '' }
 foreach ($key in $keys) {
-  if ($aText -match "(?m)^\s*$key\s*=\s*(\S+)") { Set-Toml (Join-Path $b 'user_data\settings.toml') $key $Matches[1] }
+  $value = Read-Toml $aSettings $key
+  if ($null -ne $value) { Set-Toml (Join-Path $b 'user_data\settings.toml') $key $value }
 }
 
 if ($Quiet) { 'Co-op is set up.'; exit 0 }

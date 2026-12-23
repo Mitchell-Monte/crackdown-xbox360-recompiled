@@ -1,5 +1,5 @@
-// A freeze leaves nothing in the log: Windows only reports "stopped responding" with no stack. This watchdog writes
-// the call stack of every thread when the window stops answering messages or the title stops producing frames, so
+// A freeze leaves nothing in the log: Windows only reports "stopped responding" with no stack. This watchdog appends
+// the call stack of every thread to the session log when the window stops answering messages or the title stops producing frames, so
 // the thread that holds things up and what it waits on can be read afterwards.
 
 #include "hang_watchdog.h"
@@ -26,10 +26,33 @@
 #include <tlhelp32.h>
 // clang-format on
 
-#include <fmt/format.h>
-#include <rex/logging.h>
+#include <format>
+#include <rex/logging/logger.h>
 
+#include "active_log.h"
+#include "crash_dump.h"
+#include "hang_report.h"
 #include "platform.h"
+#include "session_log.h"
+#include "system_info.h"
+#else
+#include <chrono>
+#include <condition_variable>
+#include <ctime>
+#include <filesystem>
+#include <format>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <rex/logging/logger.h>
+
+#include "active_log.h"
+#include "hang_report.h"
+#include "session_log.h"
+#include "system_info.h"
+#include "window_host.h"
 #endif
 
 namespace crackdown {
@@ -136,7 +159,7 @@ std::string Describe(HANDLE process, DWORD64 address) {
   auto* symbol = reinterpret_cast<SYMBOL_INFOW*>(buffer);
   symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
   symbol->MaxNameLen = 255;
-  std::string text = fmt::format("{:016X}", address);
+  std::string text = std::format("{:016X}", address);
   IMAGEHLP_MODULEW64 module{};
   module.SizeOfStruct = sizeof(module);
   if (SymGetModuleInfoW64(process, address, &module)) {
@@ -145,19 +168,26 @@ std::string Describe(HANDLE process, DWORD64 address) {
   DWORD64 displacement = 0;
   if (SymFromAddrW(process, address, &displacement, symbol)) {
     text += "!" + Utf8(std::wstring(symbol->Name, symbol->NameLen)) +
-            fmt::format("+0x{:X}", displacement);
+            std::format("+0x{:X}", displacement);
   }
   IMAGEHLP_LINEW64 line{};
   line.SizeOfStruct = sizeof(line);
   DWORD column = 0;
   if (SymGetLineFromAddrW64(process, address, &column, &line)) {
-    text += fmt::format(" ({}:{})", Utf8(std::filesystem::path(line.FileName).filename()), line.LineNumber);
+    text += std::format(" ({}:{})", Utf8(std::filesystem::path(line.FileName).filename()), line.LineNumber);
   }
   return text;
 }
 
-void WriteReport(const std::filesystem::path& folder, const char* reason) {
+std::atomic<bool> g_reporting{false};
+
+void WriteReport(const std::filesystem::path& log_file, const char* reason, std::vector<std::string> state) {
+  if (g_reporting.exchange(true)) {
+    return;
+  }
+  const auto started = std::chrono::steady_clock::now();
   const std::vector<ThreadStack> stacks = CaptureThreads();
+  AcquireDbgHelpLock();
   HANDLE process = GetCurrentProcess();
   SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
   static const bool symbols = SymInitializeW(process, nullptr, TRUE) != FALSE;
@@ -165,33 +195,34 @@ void WriteReport(const std::filesystem::path& folder, const char* reason) {
     SymRefreshModuleList(process);
   }
 
-  std::error_code ec;
-  std::filesystem::create_directories(folder, ec);
-  std::filesystem::path path;
-  for (int n = 1; n < 1000; ++n) {
-    path = folder / ("hang_" + std::to_string(n) + ".txt");
-    if (!std::filesystem::exists(path, ec)) {
-      break;
-    }
-  }
-  std::ofstream out(path);
-  out << "Reason: " << reason << "\nGuest frames so far: " << g_guest_frames.load() << "\n";
+  HangReport report;
+  report.timestamp = std::format("{:%Y-%m-%d %H:%M:%S}", std::chrono::floor<std::chrono::seconds>(
+                                                              std::chrono::system_clock::now()));
+  report.reason = reason;
+  report.guest_frames = g_guest_frames.load();
+  report.uptime_ms = GetTickCount64();
+  report.session_id = CurrentSessionId();
+  report.runtime_fingerprint = RuntimePatchFingerprint();
+  report.state = std::move(state);
   for (const ThreadStack& stack : stacks) {
-    out << "\nThread " << stack.id;
-    if (!stack.name.empty()) {
-      out << " \"" << Utf8(stack.name) << "\"";
-    }
-    out << "\n";
+    HangThreadReport& thread = report.threads.emplace_back();
+    thread.id = stack.id;
+    thread.name = Utf8(stack.name);
+    thread.truncated = stack.count >= kMaxFrames;
     for (size_t i = 0; i < stack.count; ++i) {
-      out << "  " << i << "  " << (symbols ? Describe(process, stack.frames[i]) : fmt::format("{:016X}", stack.frames[i]))
-          << "\n";
+      thread.frames.push_back(symbols ? Describe(process, stack.frames[i]) : std::format("{:016X}", stack.frames[i]));
     }
   }
-  out.close();
-  REXLOG_ERROR("[HANG] {}: thread stacks written to {}", reason, Utf8(path));
+  ReleaseDbgHelpLock();
+  report.outcome = "no recovery attempted; the process was left running";
+  const bool written = AppendToLogFile(log_file, FormatHangReport(report));
+  g_reporting.store(false);
+  // The logger can be the thing that is blocked; its line is only a pointer to the block already on disk.
+  REXLOG_ERROR("[HANG] {}: report {} ({} ms)", reason, written ? "appended to the session log" : "NOT written",
+               std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
 }
 
-void Watch(HWND window, std::filesystem::path folder) {
+void Watch(HWND window, std::filesystem::path log_file) {
   int window_reports = 0;
   int stall_reports = 0;
   uint64_t last_frames = g_guest_frames.load();
@@ -207,7 +238,9 @@ void Watch(HWND window, std::filesystem::path folder) {
     const bool answered =
         SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, kWindowTimeoutMs, &result) != 0;
     if (!answered && !window_hung && window_reports < kMaxReports) {
-      WriteReport(folder, "the window stopped answering messages for 5 s");
+      WriteReport(log_file, "the window stopped answering messages for 5 s",
+                  {std::format("window_answers=false foreground={} iconic={}", GetForegroundWindow() == window,
+                               IsIconic(window) != FALSE)});
       ++window_reports;
     }
     window_hung = !answered;
@@ -221,8 +254,68 @@ void Watch(HWND window, std::filesystem::path folder) {
       frames_stalled = false;
     } else if (frames > 0 && !frames_stalled && stall_reports < kMaxReports && now - frames_changed >= kFrameStall) {
       frames_stalled = true;
-      WriteReport(folder, "the title produced no frame for 10 s");
+      WriteReport(log_file, "the title produced no frame for 10 s",
+                  {std::format("window_answers={} frames_unchanged_ms={}", answered,
+                               std::chrono::duration_cast<std::chrono::milliseconds>(now - frames_changed).count())});
       ++stall_reports;
+    }
+  }
+}
+#else
+constexpr uint64_t kFrameStallMs = 10000;
+constexpr auto kPoll = std::chrono::seconds(1);
+constexpr int kMaxReports = 3;
+
+struct Watcher {
+  std::mutex mutex;
+  std::condition_variable stop_signal;
+  bool stop = false;
+  std::thread thread;
+};
+
+// Never destroyed: an exit() that skips OnShutdown must not destroy a joinable thread or a waited-on condition.
+Watcher& GetWatcher() {
+  static Watcher* watcher = new Watcher;
+  return *watcher;
+}
+
+uint64_t MonotonicMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+void WriteStallReport(const std::filesystem::path& log_file, uint64_t unchanged_ms) {
+  HangReport report;
+  const std::time_t now = std::time(nullptr);
+  std::tm utc{};
+  gmtime_r(&now, &utc);
+  char timestamp[32] = {};
+  std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &utc);
+  report.timestamp = timestamp;
+  report.reason = "the title produced no frame for 10 s";
+  report.guest_frames = g_guest_frames.load();
+  report.uptime_ms = MonotonicMs();
+  report.session_id = CurrentSessionId();
+  report.runtime_fingerprint = RuntimePatchFingerprint();
+  report.state = {std::format("frames_unchanged_ms={}", unchanged_ms), "thread stacks are not captured on this platform"};
+  report.outcome = "no recovery attempted; the process was left running";
+  const bool written = AppendToLogFile(log_file, FormatHangReport(report));
+  REXLOG_ERROR("[HANG] {}: report {}", report.reason, written ? "appended to the session log" : "NOT written");
+}
+
+void Watch(std::filesystem::path log_file) {
+  FrameStallDetector detector(kFrameStallMs, kMaxReports);
+  while (!detector.exhausted()) {
+    {
+      Watcher& watcher = GetWatcher();
+      std::unique_lock lock(watcher.mutex);
+      if (watcher.stop_signal.wait_for(lock, kPoll, [&watcher] { return watcher.stop; })) {
+        return;
+      }
+    }
+    const uint64_t now = MonotonicMs();
+    if (detector.Poll(g_guest_frames.load(), LocalInputAccepted() && !WindowMinimized(), now)) {
+      WriteStallReport(log_file, detector.unchanged_ms(now));
     }
   }
 }
@@ -234,15 +327,35 @@ void NoteGuestFrame() {
   g_guest_frames.fetch_add(1, std::memory_order_relaxed);
 }
 
-void StartHangWatchdog(void* native_window, const std::filesystem::path& logs_folder) {
+void StartHangWatchdog(void* native_window) {
 #if defined(_WIN32)
   if (!native_window) {
     return;
   }
-  std::thread(Watch, static_cast<HWND>(native_window), logs_folder).detach();
+  std::thread(Watch, static_cast<HWND>(native_window), ActiveLogFile()).detach();
 #else
   (void)native_window;
-  (void)logs_folder;
+  Watcher& watcher = GetWatcher();
+  if (watcher.thread.joinable()) {
+    return;
+  }
+  watcher.stop = false;
+  watcher.thread = std::thread(Watch, ActiveLogFile());
+#endif
+}
+
+void StopHangWatchdog() {
+#if !defined(_WIN32)
+  Watcher& watcher = GetWatcher();
+  if (!watcher.thread.joinable()) {
+    return;
+  }
+  {
+    std::lock_guard lock(watcher.mutex);
+    watcher.stop = true;
+  }
+  watcher.stop_signal.notify_all();
+  watcher.thread.join();
 #endif
 }
 

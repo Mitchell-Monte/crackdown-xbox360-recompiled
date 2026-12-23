@@ -27,26 +27,20 @@
 #include <cstdint>
 #include <string>
 
-#include <fmt/format.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <format>
+#include <rex/kernel/heap.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "cheat_hooks.h"
 #include "gang_heat.h"
+#include "guest_checked_memory.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
 #include "settings.h"
 
-REXCVAR_DEFINE_INT32(crackdown_gang_aggression, 100, "Crackdown",
-                     "Gang aggression in percent (100 = original, up to 1000): kills raise gang heat that much faster "
-                     "and gangs keep hunting you that much longer. Both co-op copies must match.");
 
-REXCVAR_DEFINE_INT32(crackdown_agency_test_heat_tick, 0, "Crackdown",
-                     "Testing: at this simulation tick both players get 3 stars of Agency heat (0 = off)");
 
 namespace {
 namespace guest = crackdown::guest;
@@ -55,7 +49,7 @@ constexpr uint32_t kRatingBase = 84;     // float per player: +84, +88
 constexpr uint32_t kMaxRating = 56;      // int
 constexpr uint32_t kEnforcersActive = 92;  // byte per player
 
-int Percent() { return std::clamp(REXCVAR_GET(crackdown_gang_aggression), 100, 1000); }
+int Percent() { return std::clamp(crackdown::Settings().gang_aggression.Get(), 100, 1000); }
 
 // ---- Agency heat ----------------------------------------------------------------------------------------------------
 // The Agency's own Peacekeepers are gang 1 in the gang table (0 Civilians, 1 PeaceKeepers, 2/3 Agency Player 0/1,
@@ -91,10 +85,7 @@ std::string GangName(uint8_t* base, uint32_t gang) {
 // text of a name), and following it as a pointer crashed both co-op copies at their first gang update. Every boss
 // pointer must also land in readable guest memory before it is followed.
 bool GuestReadable(uint32_t address) {
-  if (!guest::Plausible(address)) return false;
-  auto* heap = rex::system::kernel_state()->memory()->LookupHeap(address);
-  uint32_t protect = 0;
-  return heap && heap->QueryProtect(address, &protect) && (protect & rex::memory::kMemoryProtectRead) != 0;
+  return guest::Plausible(address) && guest::CheckedMemory::ForGuestThread().Readable(address, 1);
 }
 bool GangWipedOut(uint8_t* base, uint32_t gang) {
   const uint32_t id = guest::Load32(base, gang + 104);
@@ -167,7 +158,7 @@ constexpr int kAgencyDecayScale = 2;
 // Agency, by kAgencyDecayScale).
 void ScaleTime(PPCContext& ctx, uint8_t* base, crackdown::hooks::GuestFunction original, const char* name) {
   int percent = Percent();
-  if (REXCVAR_GET(crackdown_agency_heat) && guest::Plausible(ctx.r3.u32) && GangIdAt(base, ctx.r3.u32) == kPeaceKeepers)
+  if (crackdown::Settings().agency_heat.Get() && guest::Plausible(ctx.r3.u32) && GangIdAt(base, ctx.r3.u32) == kPeaceKeepers)
     percent *= kAgencyDecayScale;
   const int32_t value = int32_t(ctx.r4.u32);
   if (percent != 100 && value > 0) {
@@ -253,8 +244,6 @@ void crackdown::hooks::GangEnforcers(PPCContext& ctx, uint8_t* base, GuestFuncti
 // the next gang update (sub_8240D800, r3 unused here; the manager is the global at 0x82E79C54, gangs inline at +144 up
 // to the end pointer at +128) starts every hunt. Inside the simulation step, so both co-op copies do it on the same
 // tick.
-REXCVAR_DEFINE_INT32(crackdown_gang_test_hunt_tick, 0, "Crackdown",
-                     "Testing: at this simulation tick every gang starts hunting both players (0 = off)");
 
 namespace {
 constexpr uint32_t kGangManagerGlobal = 0x82E79C54;
@@ -327,7 +316,7 @@ void NoteLocalHeat(uint8_t* base) {
         std::string bosses;
         for (int32_t i = 0; i >= 0 && i < count && i < 16; ++i) {
           const uint32_t boss = guest::Load32(base, gang + kBosses + uint32_t(i) * 4);
-          bosses += fmt::format(" {:08X}:{}", boss, GuestReadable(boss + kBossDead) ? int(guest::Load8(base, boss + kBossDead)) : -1);
+          bosses += std::format(" {:08X}:{}", boss, GuestReadable(boss + kBossDead) ? int(guest::Load8(base, boss + kBossDead)) : -1);
         }
         REXLOG_INFO("[GANG] gang {} ({}) all-dead flag {}, {} bosses (address:dead){}", id, GangName(base, gang),
                     int(guest::Load8(base, gang + kAllBossesDead)), count, bosses);
@@ -386,12 +375,12 @@ void CallGuest(PPCContext& ctx, uint8_t* base, uint32_t address, uint32_t r3, ui
 
 // Each step, after the game's own gang update: pay in the civilian spill, then start the Agency's hunt at 3 stars.
 void AgencyStep(PPCContext& ctx, uint8_t* base) {
-  if (!REXCVAR_GET(crackdown_agency_heat)) return;
+  if (!crackdown::Settings().agency_heat.Get()) return;
   const uint32_t pk = FindGang(base, kPeaceKeepers);
   if (!pk) return;
   const int32_t max = int32_t(guest::Load32(base, pk + kMaxRating));
   if (max <= 0) return;
-  const int32_t test_tick = REXCVAR_GET(crackdown_agency_test_heat_tick);
+  const int32_t test_tick = crackdown::Settings().agency_test_heat_tick.Get();
   const bool test = test_tick > 0 && Tick(base) == uint32_t(test_tick);
   for (uint32_t p = 0; p < 2; ++p) {
     const float rating = guest::LoadFloat(base, pk + kRatingBase + p * 4);
@@ -424,7 +413,7 @@ void AgencyStep(PPCContext& ctx, uint8_t* base) {
 }  // namespace
 
 void crackdown::hooks::GangUpdate(PPCContext& ctx, uint8_t* base, GuestFunction original) {
-  const int32_t test_tick = REXCVAR_GET(crackdown_gang_test_hunt_tick);
+  const int32_t test_tick = crackdown::Settings().gang_test_hunt_tick.Get();
   if (test_tick > 0 && Tick(base) == uint32_t(test_tick)) {
     const uint32_t manager = guest::Load32(base, kGangManagerGlobal);
     const GuestFn set_rating = LookupGuestTu6(base, kSetRating);
@@ -460,8 +449,6 @@ void crackdown::hooks::GangUpdate(PPCContext& ctx, uint8_t* base, GuestFunction 
 // the game's ram state (eTrafficInternalStates: nStop 5, nChase 6, nRam 4, nFollow 7, nDriveOnRoute 13, nRaceOnRoad
 // 11) through the script's own SetTrafficInternalState (sub_82169860). Script calls run inside the simulation step, so
 // both co-op copies do it for the same AI on the same step.
-REXCVAR_DEFINE_BOOL(crackdown_gang_ram, true, "Crackdown",
-                    "Above 100% gang aggression, enforcer drivers break traffic laws and ram instead of chase");
 
 namespace {
 constexpr uint32_t kBreakTrafficLaws = 2524;
@@ -482,7 +469,7 @@ void crackdown::hooks::DriveChase(PPCContext& ctx, uint8_t* base, GuestFunction 
   // the resync keeps the players themselves in step: each copy takes its own player's position and orientation from the
   // owner, and neither copy puts the other's player to sleep (coop_resync.cpp). Soak 17 (ramming, before those fixes)
   // needed about 9000 corrections in 5 minutes; soak 25 is the same run with them.
-  if (Percent() <= 100 || !REXCVAR_GET(crackdown_gang_ram) || !EnforcerDriver(base, ai)) return;
+  if (Percent() <= 100 || !crackdown::Settings().gang_ram.Get() || !EnforcerDriver(base, ai)) return;
   guest::Store8(base, ai + kBreakTrafficLaws, 1);
   const GuestFn set_state = LookupGuestTu6(base, kSetTrafficState);
   if (!set_state) return;
@@ -553,8 +540,6 @@ void crackdown::hooks::GangSetupPedestrian(PPCContext& ctx, uint8_t* base, Guest
 // appeared at 4 or 5 stars, and with the police car's level-5 weight at 0 the 5-star squads sat in parked police cars
 // that never drove or got out. Squads ride the script's own police car at every level until it's known why the
 // added rides don't spawn.
-REXCVAR_DEFINE_BOOL(crackdown_agency_armor, false, "Crackdown",
-                    "Testing: Agency squads at 4-5 stars ride SUVs, military SUVs and APCs (broken: they never spawn)");
 namespace {
 // Agency squads at 4 and 5 stars. The Peacekeepers' script gives them one vehicle, the police car (CIV_003_PoliceCar),
 // at every level. Right after it sets up level 5 (its last call), the same script calls add heavier rides the other
@@ -580,7 +565,7 @@ uint32_t g_ride_names = 0;  // guest copies of the names (the lookup may keep th
 void AddAgencyVehicles(PPCContext& ctx, uint8_t* base, uint32_t gang) {
   if (guest::Load8(base, gang + kVehicleTypeCount) != 1 || guest::Load8(base, gang + 4704) < 10) return;
   if (!g_ride_names) {
-    g_ride_names = rex::system::kernel_state()->memory()->SystemHeapAlloc(64 * uint32_t(std::size(kAgencyRides)), 16);
+    g_ride_names = (&REX_RUNTIME()->GetGuestHeap())->SystemHeapAlloc(64 * uint32_t(std::size(kAgencyRides)), 16);
     if (!g_ride_names) return;
     for (size_t i = 0; i < std::size(kAgencyRides); ++i) {
       const char* n = kAgencyRides[i].name;
@@ -615,7 +600,7 @@ void crackdown::hooks::GangSetupVehicle(PPCContext& ctx, uint8_t* base, GuestFun
                 ctx.r4.u32 & 0xFF, ctx.r5.u32 & 0xFF, ctx.f1.f64);
   const uint32_t gang = ctx.r3.u32;
   const uint32_t level = ctx.r4.u32 & 0xFF;
-  const bool armor = REXCVAR_GET(crackdown_agency_heat) && REXCVAR_GET(crackdown_agency_armor);
+  const bool armor = crackdown::Settings().agency_heat.Get() && crackdown::Settings().agency_armor.Get();
   // The police car (the script's vehicle 0) at the top levels: rarely at 4 stars, never at 5.
   if (armor && guest::Plausible(gang) && GangIdAt(base, gang) == kPeaceKeepers && (ctx.r5.u32 & 0xFF) == 0 && level >= 4)
     ctx.f1.f64 = level == 4 ? std::min(ctx.f1.f64, 0.25) : 0.0;
@@ -629,7 +614,7 @@ void crackdown::hooks::GangSetupVehicle(PPCContext& ctx, uint8_t* base, GuestFun
 // say the same thing, red for the gangs and blue for the Agency.
 void crackdown::hooks::HudComponentDraw(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   constexpr uint32_t kEnforcerRatingVtable = 0x820ADFA0;
-  if (REXCVAR_GET(crackdown_show_gang_stars) && guest::Plausible(ctx.r3.u32) &&
+  if (crackdown::Settings().show_gang_stars.Get() && guest::Plausible(ctx.r3.u32) &&
       guest::Load32(base, ctx.r3.u32) == kEnforcerRatingVtable)
     return;
   original(ctx, base);
@@ -646,7 +631,7 @@ void crackdown::hooks::GangRatingForLevel(PPCContext& ctx, uint8_t* base, GuestF
 void crackdown::hooks::GangEnforcerLevel(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t gang = ctx.r3.u32, player = ctx.r4.u32;
   original(ctx, base);
-  if (!REXCVAR_GET(crackdown_agency_heat) || player >= 2 || !guest::Plausible(gang) || GangIdAt(base, gang) != kPeaceKeepers)
+  if (!crackdown::Settings().agency_heat.Get() || player >= 2 || !guest::Plausible(gang) || GangIdAt(base, gang) != kPeaceKeepers)
     return;
   if (guest::Load8(base, gang + kEnforcersActive + player) == 0) return;
   const int stars = StarsOf(base, gang, player);

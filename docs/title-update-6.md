@@ -72,11 +72,13 @@ function aliases. Regenerating either guest needs no change here; CMake rewrites
 
 - `config/tu6/address-map.csv` is the evidence record. Columns: `kind, name, tu0, tu6, tu0_word, tu6_word, tu0_size,
   tu6_size, evidence`. Kinds are `fn`, `call`, `site`, `return`, `data`, and `layout`.
-- `tools/verify-address-map.py` checks both images against their pinned SHA-256 values. It checks function skeleton
-  similarity and the instruction words at site and return rows.
+- `tools/verify-address-map.py` checks both images against their pinned SHA-256 values. The base image has two pins:
+  the static decode of `Default.xex` and the `crackdown_dump_image` snapshot, which differ only in ten kernel import
+  words the loader overwrites in `.rdata`. It checks function skeleton similarity and the instruction words at site and
+  return rows.
 
 ```
-python tools/verify-address-map.py game/extracted/default_image.bin out/tu6/default_image.bin
+python tools/verify-address-map.py out/tu6/tu0_image.bin out/tu6/default_image.bin
 ```
 
 ## Tests
@@ -87,16 +89,32 @@ python tools/verify-address-map.py game/extracted/default_image.bin out/tu6/defa
 - bindings and midasm sites agree with the CSV for each build;
 - no guest address is shared between builds;
 - shared sources contain no guest address;
-- every critical Title Update 6 target is mapped, except the Jump Height launch;
-- only the Jump Height cheat is disabled in Title Update 6.
+- every critical Title Update 6 target is mapped;
+- every cheat is available in Title Update 6.
+
+Jump Height in Title Update 6: the solver `8231E980` calls slot 208 of the component at character+1260 (`822D25E8`,
+which calls slot 212 `822D5688` for the velocity `(displacement - scale * g * time^2) / time`). The
+`crackdown_jump_launch_displacement` site at `8231EAA0` raises the displacement so that velocity is sqrt(factor) times
+the original, the same rule Base applies to its launch velocity.
 
 `tests/guest_isolation_tests.cpp` checks that each guest has one descriptor, only the selected one reaches the runtime,
 and every binding names a function its own guest declares. `tests/content_state_tests.cpp` covers start-up selection.
 `tests/sdk_patch_guards_tests.cpp` checks that midasm addresses are unique within each override file.
 
+## Getting Busy Bonus Pack
+
+The Getting Busy content (Street Racing, extra equipment, mini games, extra vehicles) is not a separate package. The
+Title Update 6 guest (`cDLCFeatures`, `sub_82408FA0`) reads the Free-For-All Pack's `Capabilities.txt`; its value 2 routes
+bit 0 of the pack's license mask (the mask `XamContentCreateEx` returns from `.header` offset 0x148) to features 5, 8, 9
+and 10. Without that bit those features show the silver padlock.
+
+`crackdown_getting_busy_enabled` (default on) clears or sets only that bit in the installed Free-For-All `.header`. It is
+applied before the runtime exists (`SelectStartup`) and when the launcher's DLC page reads the content, so changing it
+restarts the game like the other start-up settings. Package files, Four-Play, saves, profiles and caches are not touched,
+and a header that fails verification or a pack without the capability is left as it is.
+
 ## Known gaps
 
-- Jump Height is not available with Title Update 6. Its launch code moved to a virtual call on a character sub-object,
-  so no binding exists. `Supported(Cheat::JumpHeight)` is false for that build and the launcher shows it as unavailable.
-- Three Title Update 6 functions use the exact 1/30 step with no base counterpart and are not scaled above 30 FPS:
-  8221e810, 8254f7d8 and 82567548. These need a runtime check at 60 and 120 FPS.
+- The two Title Update 6 routines that stepped with an exact 1/30 (8254f7d8 and 82567548) are scaled above 30 FPS by
+  `crackdown_tu6_update_step` and `crackdown_tu6_tick_fade`; the third (8221e810) uses 1/30 as a look-ahead and needs no
+  change. They still need a runtime check at 60 and 120 FPS.

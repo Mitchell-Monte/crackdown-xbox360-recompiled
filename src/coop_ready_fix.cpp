@@ -17,9 +17,8 @@
 #include <chrono>
 #include <cstdint>
 
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "guest_layout.h"
 #include "guest_memory.h"
@@ -51,7 +50,7 @@ void Bridge(PPCRegister& ready, const char* where) {
   if (ready.u32 != 0) {
     return;
   }
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   if (crackdown::guest::Load32(base, crackdown::Layout().coop_session) == 0 || SessionPlayers(base) != 2) {
     return;
   }

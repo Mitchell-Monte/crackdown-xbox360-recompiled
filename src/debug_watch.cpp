@@ -10,11 +10,8 @@
 #include <thread>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
-#include <rex/system/thread_state.h>
 
 #include "guest_hooks.h"
 #include "guest_image.h"
@@ -29,12 +26,9 @@
 #endif
 #include <windows.h>
 #include <tlhelp32.h>
+#include "settings.h"
 #endif
 
-REXCVAR_DEFINE_BOOL(crackdown_debug_watch_knockdown, false, "Crackdown",
-                    "Diagnostic: log the guest code that changes the players' knockdown fields");
-REXCVAR_DEFINE_BOOL(crackdown_debug_watch_aim, false, "Crackdown",
-                    "Diagnostic: log each distinct guest writer of the players' body aim point (+5760) and facing (+5712)");
 
 namespace crackdown {
 uint32_t CoopPlayerCharacter(uint8_t* base, int player);  // crowd_capacity.cpp
@@ -66,11 +60,11 @@ bool g_handler = false;
 uint32_t GuestFunctionAt(uintptr_t host) {
   uint32_t guest_fn = 0;
   uintptr_t best = 0;
-  for (const PPCFuncMapping* m = crackdown::SelectedGuest().image->func_mappings; m->guest != 0; ++m) {
+  for (const PPCFuncMapping* m = crackdown::SelectedGuest().image->func_mappings; m->address != 0; ++m) {
     const uintptr_t candidate = reinterpret_cast<uintptr_t>(m->host);
     if (candidate <= host && host - candidate < 0x40000 && candidate > best) {
       best = candidate;
-      guest_fn = uint32_t(m->guest);
+      guest_fn = uint32_t(m->address);
     }
   }
   return guest_fn;
@@ -92,8 +86,8 @@ LONG CALLBACK OnWatch(EXCEPTION_POINTERS* info) {
     const bool interesting = g_aim_mode || ((slot % 2 == 0) ? now != was : ((now ^ was) & 0x80000u) != 0);
     if (!interesting) continue;
     uint32_t lr = 0;
-    if (const rex::runtime::ThreadState* t = rex::runtime::ThreadState::Get(); t && t->context()) {
-      lr = uint32_t(t->context()->lr);
+    if (const PPCContext* bound = rex::ppc::GetBoundThread().ctx) {
+      lr = uint32_t(bound->lr);
     }
     const uint32_t i = g_written.fetch_add(1);
     if (i - g_read < kRing) {
@@ -148,8 +142,8 @@ namespace crackdown {
 // Called from the gang update each simulation step (game thread).
 void DebugWatchStep(uint8_t* base, uint32_t tick) {
 #if defined(_WIN32)
-  g_aim_mode = REXCVAR_GET(crackdown_debug_watch_aim);
-  if (!REXCVAR_GET(crackdown_debug_watch_knockdown) && !g_aim_mode) return;
+  g_aim_mode = crackdown::Settings().debug_watch_aim.Get();
+  if (!crackdown::Settings().debug_watch_knockdown.Get() && !g_aim_mode) return;
   if (!g_handler) {
     AddVectoredExceptionHandler(1, OnWatch);
     g_handler = true;
@@ -207,7 +201,7 @@ void DebugWatchStep(uint8_t* base, uint32_t tick) {
 // The character physics switches (virtual, so no static callers): log the guest call chain when one runs on a player.
 namespace {
 void LogPlayerCall(PPCContext& ctx, uint8_t* base, const char* what) {
-  if (!REXCVAR_GET(crackdown_debug_watch_knockdown)) return;
+  if (!crackdown::Settings().debug_watch_knockdown.Get()) return;
   const uint32_t object = ctx.r3.u32;
   int player = -1;
   for (int p = 0; p < 2; ++p) {

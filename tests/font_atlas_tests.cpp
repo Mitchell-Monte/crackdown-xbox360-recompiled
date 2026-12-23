@@ -1,12 +1,18 @@
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <map>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "check.h"
 #include "font_atlas.h"
+#include "native_ui_resolution.h"
 
 using namespace crackdown::font_atlas;
 
@@ -515,9 +521,217 @@ void TestPasteFit() {
   CHECK(dst.rgba == before.rgba);
 }
 
+// 40 distinct button records in a row, one text glyph below them, record 0 the empty box.
+FontMetrics ButtonFont() {
+  FontMetrics metrics;
+  metrics.max_char = kLastButtonChar;
+  metrics.map.assign(size_t(kLastButtonChar) + 1, 0);
+  metrics.glyphs.resize(1);
+  for (uint32_t n = 0; n < 40; ++n) {
+    GlyphRecord glyph;
+    glyph.x0 = uint16_t(10 + 30 * n);
+    glyph.y0 = 30;
+    glyph.x1 = uint16_t(glyph.x0 + 28);
+    glyph.y1 = 58;
+    metrics.glyphs.push_back(glyph);
+    metrics.map[kFirstButtonChar + n] = uint16_t(metrics.glyphs.size() - 1);
+  }
+  GlyphRecord text;
+  text.x0 = 10;
+  text.y0 = 100;
+  text.x1 = 30;
+  text.y1 = 128;
+  metrics.glyphs.push_back(text);
+  metrics.map['A'] = uint16_t(metrics.glyphs.size() - 1);
+  return metrics;
+}
+
+void TestButtonGlyphConflict() {
+  CHECK(ButtonGlyphConflict(ButtonFont()).empty());
+
+  FontMetrics missing = ButtonFont();
+  missing.map[kFirstButtonChar + 5] = 0;
+  CHECK(!ButtonGlyphConflict(missing).empty());
+
+  FontMetrics short_map = ButtonFont();
+  short_map.max_char = kFirstButtonChar + 10;
+  short_map.map.resize(size_t(short_map.max_char) + 1);
+  CHECK(!ButtonGlyphConflict(short_map).empty());
+
+  FontMetrics duplicate = ButtonFont();
+  duplicate.map[kFirstButtonChar + 6] = duplicate.map[kFirstButtonChar + 5];
+  CHECK(!ButtonGlyphConflict(duplicate).empty());
+
+  FontMetrics shared = ButtonFont();
+  shared.map['B'] = shared.map[kFirstButtonChar + 2];
+  CHECK(!ButtonGlyphConflict(shared).empty());
+
+  FontMetrics overlapping = ButtonFont();
+  overlapping.glyphs[overlapping.map['A']].y0 = 40;
+  overlapping.glyphs[overlapping.map['A']].y1 = 70;
+  overlapping.glyphs[overlapping.map['A']].x0 = 35;
+  overlapping.glyphs[overlapping.map['A']].x1 = 50;
+  CHECK(!ButtonGlyphConflict(overlapping).empty());
+
+  FontMetrics touching = ButtonFont();
+  touching.glyphs[touching.map['A']].y0 = 58;
+  touching.glyphs[touching.map['A']].y1 = 80;
+  touching.glyphs[touching.map['A']].x0 = 10;
+  touching.glyphs[touching.map['A']].x1 = 38;
+  CHECK(ButtonGlyphConflict(touching).empty());
+
+  FontMetrics empty_rect = ButtonFont();
+  empty_rect.glyphs[empty_rect.map['A']] = GlyphRecord{40, 40, 40, 40, 0, 0, 10, 0};
+  CHECK(ButtonGlyphConflict(empty_rect).empty());
+}
+
+// The installed game's fonts, when the data is next to the sources: every shipped locale font must pass, so the
+// overlay never draws over native Latin, Japanese, Korean or Chinese glyphs.
+void TestShippedFontsAreSafeForButtonGlyphs() {
+  const std::filesystem::path local = std::filesystem::path(CRACKDOWN_SRC_DIR) / ".." / "game" / "assets" / "Local";
+  std::error_code ec;
+  if (!std::filesystem::is_directory(local, ec)) {
+    std::puts("font_atlas_tests: shipped fonts skipped (no game data in the working tree)");
+    return;
+  }
+  uint32_t checked = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(local, ec)) {
+    const std::filesystem::path abc = entry.path() / "Crackdown_Font.abc";
+    if (!std::filesystem::is_regular_file(abc, ec)) {
+      continue;
+    }
+    const std::string text = check::ReadText(abc);
+    const auto metrics = ParseAbc(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+    CHECK(metrics.has_value());
+    if (metrics) {
+      CHECK(ButtonGlyphConflict(*metrics).empty());
+      ++checked;
+    }
+  }
+  CHECK(checked > 0);
+}
+
+// The game creates the font texture with D3DX_DEFAULT sizes, which round each side up to a power of two, so the
+// installed atlas must already have that size at every Render resolution and Internal render resolution.
+void TestInstalledAtlasKeepsItsSizeUnderD3dxDefault() {
+  const Image source = MakeImage(8, 16);
+  for (int scale = 1; scale <= 4; ++scale) {
+    for (int percent : {100, 75, 50}) {
+      const uint32_t atlas_scale =
+          crackdown::NativeUiAtlasScale(crackdown::NativeUiRenderHeight(scale, percent));
+      const auto installed = ReadDds(WriteDdsBc3(Upscale(source, atlas_scale), true));
+      CHECK(installed && installed->width == std::bit_ceil(installed->width) &&
+            installed->height == std::bit_ceil(installed->height));
+    }
+  }
+  CHECK(crackdown::NativeUiAtlasScale(crackdown::NativeUiRenderHeight(3, 100)) == 4);
+}
+
+struct InstalledFont {
+  std::vector<uint8_t> abc;
+  std::vector<uint8_t> dds;
+};
+
+InstalledFont InstallFont(uint32_t source_width, uint32_t source_height, uint32_t scale) {
+  auto metrics = ParseAbc(SyntheticAbc());
+  CHECK(metrics.has_value());
+  CHECK(ScaleGlyphRects(*metrics, scale));
+  return {WriteAbc(*metrics), WriteDdsBc3(Upscale(MakeImage(source_width, source_height), scale), true)};
+}
+
+std::string Issue(const InstalledFont& font, uint32_t source_width, uint32_t source_height, uint32_t scale) {
+  return InstalledFontIssue(font.abc, font.dds, source_width, source_height, scale);
+}
+
+// The scale that Render resolution and Internal render resolution select must yield metrics, texture and mip chain that
+// agree, for every combination and for Sharp HUD Text on or off (the vector redraw only changes pixels and rects inside
+// the same texture).
+void TestInstalledFontIsConsistentAtEveryRenderSetting() {
+  constexpr uint32_t kW = 1024;
+  constexpr uint32_t kH = 128;
+  std::map<uint32_t, InstalledFont> built;
+  for (int scale = 1; scale <= 4; ++scale) {
+    for (int percent : {100, 75, 50}) {
+      const uint32_t atlas_scale = crackdown::NativeUiAtlasScale(crackdown::NativeUiRenderHeight(scale, percent));
+      auto it = built.find(atlas_scale);
+      if (it == built.end()) {
+        it = built.emplace(atlas_scale, InstallFont(kW, kH, atlas_scale)).first;
+      }
+      CHECK(Issue(it->second, kW, kH, atlas_scale).empty());
+    }
+  }
+  CHECK(built.count(2) == 1 && built.count(4) == 1 && built.count(3) == 0);
+}
+
+// Crackdown 1.0.0 installed 3x atlases at 3 x source; the game then loaded them rounded up to a power of two, so the
+// metrics no longer matched the texture. Such leftovers must be reported so they are rebuilt.
+void TestOldThreeTimesAtlasIsRejected() {
+  constexpr uint32_t kW = 1024;
+  constexpr uint32_t kH = 128;
+  const InstalledFont old = InstallFont(kW, kH, 3);
+  CHECK(!Issue(old, kW, kH, 4).empty());
+  CHECK(!Issue(old, kW, kH, 3).empty());
+  CHECK(!Issue(old, kW, kH, 2).empty());
+
+  const InstalledFont current = InstallFont(kW, kH, 4);
+  CHECK(Issue(current, kW, kH, 4).empty());
+  CHECK(!Issue(current, kW, kH, 2).empty());
+
+}
+
+// The reported case: a 1024x2048 source installed as 3072x6144 while the GPU texture was 4096x8192.
+void TestReportedAtlasSizeMismatch() {
+  InstalledFont font = InstallFont(1024, 128, 4);
+  CHECK(Issue(font, 1024, 128, 4).empty());
+  PutLe32(font.dds, 12, 6144);
+  PutLe32(font.dds, 16, 3072);
+  CHECK(!Issue(font, 1024, 2048, 4).empty());
+  CHECK(!Issue(font, 1024, 2048, 3).empty());
+  PutLe32(font.dds, 12, 8192);
+  PutLe32(font.dds, 16, 4096);
+  CHECK(!Issue(font, 1024, 2048, 4).empty());
+}
+
+void TestInstalledFontDetectsBrokenParts() {
+  constexpr uint32_t kW = 1024;
+  constexpr uint32_t kH = 128;
+  const InstalledFont font = InstallFont(kW, kH, 2);
+  CHECK(Issue(font, kW, kH, 2).empty());
+  CHECK(!Issue(font, kW, kH, 0).empty());
+
+  InstalledFont truncated = font;
+  truncated.dds.resize(truncated.dds.size() - 16);
+  CHECK(!Issue(truncated, kW, kH, 2).empty());
+
+  InstalledFont no_mips = font;
+  PutLe32(no_mips.dds, 28, 1);
+  CHECK(!Issue(no_mips, kW, kH, 2).empty());
+
+  InstalledFont bad_abc = font;
+  bad_abc.abc.resize(bad_abc.abc.size() - 3);
+  CHECK(!Issue(bad_abc, kW, kH, 2).empty());
+
+  InstalledFont unscaled = font;
+  unscaled.abc = WriteAbc([] {
+    auto m = ParseAbc(SyntheticAbc());
+    CHECK(ScaleGlyphRects(*m, 4));
+    m->glyphs[1].x1 = 5000;
+    return *m;
+  }());
+  CHECK(!Issue(unscaled, kW, kH, 2).empty());
+
+  const InstalledFont cjk = InstallFont(704, 96, 2);
+  CHECK(Issue(cjk, 704, 96, 2).empty());
+}
+
 }  // namespace
 
 int main() {
+  TestInstalledFontIsConsistentAtEveryRenderSetting();
+  TestOldThreeTimesAtlasIsRejected();
+  TestReportedAtlasSizeMismatch();
+  TestInstalledFontDetectsBrokenParts();
+  TestInstalledAtlasKeepsItsSizeUnderD3dxDefault();
   TestAbcRoundTrip();
   TestScaleGlyphRects();
   TestAbcRejectsBadInput();
@@ -532,5 +746,7 @@ int main() {
   TestDownsample();
   TestUpscale();
   TestPasteFit();
+  TestButtonGlyphConflict();
+  TestShippedFontsAreSafeForButtonGlyphs();
   return check::Finish("font_atlas_tests");
 }

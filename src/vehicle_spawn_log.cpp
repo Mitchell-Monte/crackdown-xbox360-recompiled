@@ -1,5 +1,5 @@
-// Diagnostic: which code paths build vehicles. A codegen midasm hook after `mflr r12` at the start of the
-// vehicle constructor (TU6 sub_82515238) records the return addresses up the guest stack (r12 = the caller,
+// Diagnostic: which code paths build vehicles. A hook on the vehicle constructor
+// (TU6 sub_82515238) records the return addresses up the guest stack (lr = the caller,
 // then the saved LR of each frame through the back chain) and logs every new chain once, plus a count summary
 // every 30 s while vehicles are being built. Used to find the traffic spawner.
 
@@ -10,11 +10,11 @@
 #include <mutex>
 #include <string>
 
-#include <fmt/format.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <format>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
+#include "guest_hooks.h"
 #include "guest_memory.h"
 
 namespace {
@@ -32,7 +32,7 @@ std::string Format(const Chain& chain) {
     if (!address) {
       break;
     }
-    text += fmt::format(" {:08X}", address);
+    text += std::format(" {:08X}", address);
   }
   return text;
 }
@@ -41,11 +41,10 @@ bool CodeAddress(uint32_t address) { return address >= 0x82000000u && address < 
 
 }  // namespace
 
-void crackdown_vehicle_spawn_log(PPCRegister& link, PPCRegister& stack) {
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+static void LogVehicleSpawn(uint8_t* base, uint32_t link, uint32_t stack) {
   Chain chain{};
-  chain[0] = uint32_t(link.u64);
-  uint32_t sp = uint32_t(stack.u64);
+  chain[0] = link;
+  uint32_t sp = stack;
   for (int i = 1; i < kDepth; ++i) {
     if (!crackdown::guest::Plausible(sp)) {
       break;
@@ -74,4 +73,9 @@ void crackdown_vehicle_spawn_log(PPCRegister& link, PPCRegister& stack) {
       REXLOG_INFO("[VEHICLE] {} built via{}", n, Format(path));
     }
   }
+}
+
+void crackdown::hooks::VehicleConstructed(PPCContext& ctx, uint8_t* base, GuestFunction original) {
+  LogVehicleSpawn(base, uint32_t(ctx.lr), ctx.r1.u32);
+  original(ctx, base);
 }

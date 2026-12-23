@@ -1,6 +1,7 @@
 #pragma once
 
 #include <charconv>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,14 +10,23 @@
 
 namespace crackdown {
 
-// A DXGI adapter that can create a Direct3D 12 device. `index` is the one ReXGlue's d3d12_adapter takes.
+// Hardware adapter (DXGI on Windows, Vulkan physical device on Linux) indexed as ReXGlue counts it.
 struct GraphicsAdapter {
-  int index;
-  std::string name;
+  int index = 0;
+  std::string name{};
+  uint32_t vendor_id = 0;
+  uint32_t device_id = 0;
+  uint64_t dedicated_vram_bytes = 0;
+  uint64_t available_vram_bytes = 0;
+  std::string driver_version{};
 };
 
-// Windows: the hardware adapters in the order ReXGlue counts them for d3d12_adapter. Empty elsewhere.
+// Hardware adapters in ReXGlue index order (d3d12_adapter on Windows, vulkan_device on Linux).
 std::vector<GraphicsAdapter> ListGraphicsAdapters();
+#if !defined(_WIN32)
+// Enumerates non-CPU Vulkan physical devices from a specific Vulkan loader shared library (for testing).
+std::vector<GraphicsAdapter> ListVulkanAdapters(const char* library);
+#endif
 
 // The adapter index a crackdown_graphics_adapter value names; empty for anything that is not an index, such as the
 // retired "auto".

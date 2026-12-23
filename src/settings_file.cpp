@@ -8,11 +8,6 @@
 
 namespace crackdown {
 
-namespace {
-
-constexpr uintmax_t kMaxSettingsBytes = 1024 * 1024;
-constexpr int kMaxBackups = 9;
-
 bool IsValidToml(std::string_view text) {
   try {
     (void)toml::parse(text);
@@ -21,6 +16,11 @@ bool IsValidToml(std::string_view text) {
     return false;
   }
 }
+
+namespace {
+
+constexpr uintmax_t kMaxSettingsBytes = 1024 * 1024;
+constexpr int kMaxBackups = 9;
 
 std::vector<std::string_view> SplitLines(std::string_view text) {
   std::vector<std::string_view> lines;
@@ -104,6 +104,36 @@ bool WriteFileAtomic(const std::filesystem::path& file, std::string_view text, s
     return false;
   }
   return true;
+}
+
+std::string TomlString(std::string_view value) {
+  std::string quoted = "\"";
+  for (const char c : value) {
+    if (c == '"' || c == '\\') {
+      quoted += '\\';
+    }
+    quoted += c;
+  }
+  return quoted + '"';
+}
+
+bool MigratePlayerSettings(const std::filesystem::path& file, const std::function<std::string(const std::string&)>& migrate) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(file, ec)) {
+    return false;
+  }
+  const uintmax_t size = std::filesystem::file_size(file, ec);
+  std::string text;
+  if (ec || size > kMaxSettingsBytes || !ReadFile(file, text)) {
+    return false;
+  }
+  const std::string migrated = migrate(text);
+  if (migrated == text) {
+    return false;
+  }
+  const std::filesystem::path backup = BackupPath(file, ".bak");
+  std::filesystem::copy_file(file, backup, std::filesystem::copy_options::overwrite_existing, ec);
+  return !ec && WriteFileAtomic(file, migrated);
 }
 
 SettingsFileResult CheckPlayerSettings(const std::filesystem::path& file) {

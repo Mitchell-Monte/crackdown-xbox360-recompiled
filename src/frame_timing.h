@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -90,14 +91,9 @@ constexpr FrameStep StepFromSeconds(double seconds) {
   return {seconds, float(seconds), seconds * kOriginalFrameRate};
 }
 
-// 30 and 60 present at the guest vblank, so a slow frame is already free of host pacing; this measures how far
-// behind it fell and compensates instead of letting a fixed per-call step turn the slowdown into slow motion. A
-// frame close to a whole number of the rate's own steps (within the tolerance) snaps to exactly that many, so
-// timer jitter does not perturb an on-time frame; a frame further off advances by the real interval, clamped to at
-// most kMaxCompensatedSteps steps so one huge stall cannot become one huge physics step. The gap between the step
-// taken and the real interval carries to the next frame (clamped to half a step), so sustained slow frames still
-// advance game time at the real rate instead of drifting into permanent debt, and a stall past the cap drops its
-// excess instead of being owed back. Adapted from Geometry Wars Retro Evolved 2's GameDeltaClock.
+// 30 and 60 present at the guest vblank, so a fixed step would turn every slow frame into slow motion. An on-time frame
+// snaps to whole steps, so timer jitter does not reach the simulation; the rest carries over, at most half a step, and a
+// stall past the cap is dropped. Adapted from Geometry Wars Retro Evolved 2's GameDeltaClock.
 inline constexpr int kMaxCompensatedSteps = 3;
 
 class CompensatedStepClock {
@@ -140,6 +136,29 @@ constexpr uint32_t TakeWhole(double& total) {
 // A per-update increment the title sized for its 1/30 s step, scaled to the update's length in those steps.
 constexpr float ScalePerOriginalStep(float per_step, double steps) {
   return steps > 0.0 ? float(double(per_step) * steps) : per_step;
+}
+
+// A 1-to-0 fade the title runs over `window` of its 1/30 s updates, counted with the per-update tick: the updates
+// elapsed are converted to original steps so the fade lasts as long at any rate. Empty once the window has passed.
+inline std::optional<float> FadeOverOriginalTicks(int32_t elapsed_updates, double steps, int32_t window) {
+  const double elapsed = double(elapsed_updates) * (steps > 0.0 ? steps : 1.0);
+  if (elapsed >= double(window)) {
+    return std::nullopt;
+  }
+  return float(1.0 - elapsed / double(window));
+}
+
+// A per-update blend factor the title sized for its 1/30 s step: the factor that, applied once, closes as much of the
+// gap to a steady target as the original factor applied `steps` times. Exactly the original at one step.
+inline float BlendPerOriginalStep(float alpha, double steps) {
+  if (steps == 1.0 || !(steps > 0.0) || !(alpha > 0.0f) || !(alpha < 1.0f)) {
+    return alpha;
+  }
+  // Co-op's 60 FPS step: a square root rounds alike on Windows and Linux, which the math library does not promise.
+  if (steps == 0.5) {
+    return float(1.0 - std::sqrt(1.0 - double(alpha)));
+  }
+  return float(-std::expm1(steps * std::log1p(-double(alpha))));
 }
 
 // A frame's whole milliseconds for the title's integer frame-time sites, never 0: the camera divides by its time step.
@@ -204,6 +223,26 @@ inline double DebugFrameDipSeconds(int max_ms, double seconds, double jitter, do
   return max * load * (0.6 + 0.4 * jitter);
 }
 
+inline constexpr int64_t kYieldThresholdNs = 500'000;
+inline constexpr int64_t kMaxWaitSliceNs = 16'000'000;
+
+// Sleeps in bounded slices until kYieldThresholdNs before deadline_ns, then yields, stopping early if should_stop().
+template <typename NowFn, typename SleepFn, typename YieldFn, typename StopFn>
+void WaitUntilDeadline(int64_t deadline_ns, NowFn&& now_fn, SleepFn&& sleep_fn, YieldFn&& yield_fn,
+                       StopFn&& should_stop) {
+  while (!should_stop()) {
+    const int64_t remaining = deadline_ns - now_fn();
+    if (remaining <= kYieldThresholdNs) {
+      break;
+    }
+    const int64_t sleep_ns = std::min(remaining - kYieldThresholdNs, kMaxWaitSliceNs);
+    sleep_fn(sleep_ns);
+  }
+  while (!should_stop() && now_fn() < deadline_ns) {
+    yield_fn();
+  }
+}
+
 // Host pacing for HostPacedFrameRate rates. A fixed rate releases frames on a grid of its period, so sleep overshoot
 // never accumulates, and an on-time frame steps exactly one period. A frame that starts after its slot restarts the
 // grid at once, and its step comes from StepSmoother. Unlimited never waits and steps through StepSmoother too.
@@ -215,7 +254,7 @@ class FramePacer {
   };
 
   Frame Next(int rate, int64_t now_ns) {
-    if (rate != rate_ || !started_) {
+    if (rate != rate_ || !started_ || now_ns < last_ns_) {
       rate_ = rate;
       started_ = true;
       Restart(now_ns);

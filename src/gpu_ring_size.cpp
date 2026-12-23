@@ -11,16 +11,13 @@
 #include <atomic>
 #include <cstdint>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "guest_hooks.h"
 #include "guest_memory.h"
+#include "settings.h"
 
-REXCVAR_DEFINE_INT32(crackdown_gpu_ring_mb, 0, "Crackdown",
-                     "GPU command ring in MB: 0 keeps the original 7, else 7 to 56 (needs a restart)")
-    .range(0, 56);
 
 namespace {
 constexpr uint32_t kOriginalSecondary = 0x700000;
@@ -30,7 +27,7 @@ std::atomic<uint32_t> g_ring_block{0};  // the bigger secondary ring once alloca
 std::atomic<uint32_t> g_ring_size{0};
 
 uint32_t WantedRingBytes() {
-  const int mb = REXCVAR_GET(crackdown_gpu_ring_mb);
+  const int mb = crackdown::Settings().gpu_ring_mb.Get();
   if (mb <= 7) return 0;
   return uint32_t(std::min(mb, 56)) << 20;
 }

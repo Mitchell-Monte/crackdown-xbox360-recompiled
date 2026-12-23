@@ -21,15 +21,12 @@
 #include <mutex>
 #include <unordered_map>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "guest_memory.h"
+#include "settings.h"
 
-REXCVAR_DEFINE_INT32(crackdown_explosion_size, 100, "Crackdown",
-                     "Explosion reach and push in percent of the original: 50 to 2500 (2500 = Nuclear)");
 
 namespace crackdown {
 namespace {
@@ -67,7 +64,7 @@ void StoreF(uint8_t* base, uint32_t addr, float value) {
 
 constexpr int kNuclearPercent = 2500;
 
-int ExplosionSizePercent() { return std::clamp(REXCVAR_GET(crackdown_explosion_size), 50, kNuclearPercent); }
+int ExplosionSizePercent() { return std::clamp(crackdown::Settings().explosion_size.Get(), 50, kNuclearPercent); }
 
 }  // namespace crackdown
 
@@ -78,7 +75,7 @@ void crackdown_explosion_size_scale(PPCRegister& info_register) {
   if (!guest::Plausible(info)) {
     return;
   }
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   if (guest::Load32(base, info) != kLevelInfoVtable) {
     return;
   }

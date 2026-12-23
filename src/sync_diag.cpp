@@ -12,10 +12,9 @@
 #include <mutex>
 #include <string>
 
-#include <fmt/format.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <format>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "guest_layout.h"
 #include "guest_memory.h"
@@ -52,11 +51,11 @@ std::string PoolState(uint8_t* base, uint32_t manager) {
   for (uint32_t holder : {manager + 48, manager + 68}) {
     const uint32_t pool = crackdown::guest::Load32(base, holder);
     if (crackdown::guest::Plausible(pool)) {
-      text += fmt::format(" pool+{}: {}/{} in use", holder - manager - 4, crackdown::guest::Load32(base, pool + 8),
+      text += std::format(" pool+{}: {}/{} in use", holder - manager - 4, crackdown::guest::Load32(base, pool + 8),
                           crackdown::guest::Load32(base, pool + 4));
     }
   }
-  text += fmt::format(" | lists local {} remote {}", ListLength(base, crackdown::guest::Load32(base, manager + 52)),
+  text += std::format(" | lists local {} remote {}", ListLength(base, crackdown::guest::Load32(base, manager + 52)),
                       ListLength(base, crackdown::guest::Load32(base, manager + 72)));
   return text;
 }
@@ -68,7 +67,7 @@ std::string DumpList(uint8_t* base, uint32_t head) {
     const uint32_t frame = crackdown::guest::Load32(base, node + 8);
     const uint32_t link = crackdown::guest::Load32(base, node);
     const uint32_t linked = crackdown::guest::Plausible(link) ? crackdown::guest::Load32(base, link + 8) : 0xFFFFFFFF;
-    text += linked == 0xFFFFFFFF ? fmt::format(" {}", frame) : fmt::format(" {}<{}", frame, linked);
+    text += linked == 0xFFFFFFFF ? std::format(" {}", frame) : std::format(" {}<{}", frame, linked);
     node = crackdown::guest::Load32(base, node + 4);
   }
   if (crackdown::guest::Plausible(node)) {
@@ -81,7 +80,7 @@ std::string DumpList(uint8_t* base, uint32_t head) {
 
 void crackdown_sync_advance_diag(PPCRegister& manager_register) {
   using namespace crackdown;
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   const uint32_t manager = uint32_t(manager_register.u64);
   const uint32_t timing = guest::Load32(base, Layout().timing_object);
   if (!guest::Plausible(manager) || !guest::Plausible(timing)) {

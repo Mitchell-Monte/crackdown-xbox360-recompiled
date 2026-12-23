@@ -8,8 +8,10 @@
 
 #include <imgui.h>
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
+#include "getting_busy.h"
+#include "launcher_l10n.h"
 #include "platform.h"
 
 namespace crackdown {
@@ -27,12 +29,19 @@ struct CardAction {
   bool danger = false;
 };
 
+struct CardChoice {
+  std::vector<std::string> labels;
+  int selected = 0;
+  bool enabled = true;
+};
+
 struct CardView {
   std::string title;
   std::string status;
   Tone tone = Tone::kNeutral;
   std::string detail;
   std::vector<CardAction> actions;  // drawn right to left in the order given
+  std::optional<CardChoice> choice;  // a segmented selector in place of the actions
 };
 
 // The theme's only alert colours; destructive actions use them instead of the accent.
@@ -43,8 +52,8 @@ void PushDangerButton(const trg::Theme& t) {
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
 }
 
-// Returns the index of the clicked action, or -1.
-int DrawCard(trg::Ui& ui, const CardView& card, bool busy) {
+// Returns the index of the clicked action, or -1. `choice_clicked` receives the selector option that was picked, or -1.
+int DrawCard(trg::Ui& ui, const CardView& card, bool busy, int* choice_clicked = nullptr) {
   const trg::Theme& t = ui.theme();
   const float s = ui.scale();
   const float height = (card.detail.empty() ? 66.0f : 90.0f) * s;
@@ -106,6 +115,21 @@ int DrawCard(trg::Ui& ui, const CardView& card, bool busy) {
     }
     x -= button_w + 10 * s;
   }
+  if (card.choice) {
+    const float choice_w = 2 * button_w * 0.6f;
+    ImGui::SetCursorScreenPos(ImVec2(origin.x + width - pad - choice_w, origin.y + (66 * s - button_h) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::BeginChild(card.title.c_str(), ImVec2(choice_w, button_h), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
+    ImGui::BeginDisabled(busy || !card.choice->enabled);
+    const int picked = ui.Segmented("##choice", card.choice->labels, card.choice->selected);
+    ImGui::EndDisabled();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    if (choice_clicked) {
+      *choice_clicked = picked;
+    }
+  }
   ImGui::SetCursorScreenPos(next);
   ImGui::Dummy(ImVec2(0, 8 * s));
   return clicked;
@@ -114,9 +138,9 @@ int DrawCard(trg::Ui& ui, const CardView& card, bool busy) {
 void DrawFailure(trg::Ui& ui, const std::string& title, const std::string& text) {
   ui.Spacer(4);
   ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
-  ImGui::TextUnformatted(title.c_str());
+  ImGui::TextUnformatted(Tr(title).c_str());
   ImGui::PopStyleColor();
-  ui.Help(text.c_str());
+  ui.Help(Tr(text).c_str());
   ui.Spacer(4);
 }
 
@@ -152,11 +176,12 @@ PackageKind PeekPackageKind(const std::filesystem::path& file) {
 }
 
 ContentPage::ContentPage(std::filesystem::path user_dir, std::filesystem::path game_dir, bool update_build_available,
-                         std::string save_error, StatusFn status)
+                         std::string save_error, bool getting_busy, StatusFn status)
     : user_dir_(std::move(user_dir)),
       game_dir_(std::move(game_dir)),
       update_build_available_(update_build_available),
       save_error_(std::move(save_error)),
+      getting_busy_(getting_busy),
       status_(std::move(status)) {
   Refresh();
 }
@@ -164,8 +189,9 @@ ContentPage::ContentPage(std::filesystem::path user_dir, std::filesystem::path g
 ContentPage::~ContentPage() = default;
 
 void ContentPage::Refresh() {
-  snapshot_ = ReadContentSnapshot(user_dir_, update_build_available_);
+  snapshot_ = ReadContentSnapshot(user_dir_, update_build_available_, TitleUpdate6(), DlcLicensePolicy{getting_busy_});
   snapshot_.save_switch_failed = !save_error_.empty();
+  ++revision_;
 }
 
 bool ContentPage::Busy() const {
@@ -186,7 +212,7 @@ void ContentPage::Draw(trg::Ui& ui) {
     ui.TaskProgress(task_);
     ui.Spacer(6);
   } else if (!removing_.empty()) {
-    ui.Help(("Removing " + removing_ + "...").c_str());
+    ui.Help(TrFormat("Removing %s...", {removing_}).c_str());
   }
 
   {
@@ -226,8 +252,6 @@ void ContentPage::Draw(trg::Ui& ui) {
     }
     if (blocked && (installed || damaged)) {
       card.detail = "Remove Free-For-All Pack before removing Title Update 6.";
-    } else if (state.title_update_usable) {
-      card.detail = "The Jump Height cheat is not available with it.";
     }
     if (installed) {
       card.actions.push_back({"Remove", !blocked, true});
@@ -289,10 +313,50 @@ void ContentPage::Draw(trg::Ui& ui) {
     }
   }
 
+  DrawGettingBusyCard(ui, busy);
+
   if (!failure_.empty()) {
     DrawFailure(ui, failure_, failure_text_);
   }
   DrawRemoveDialog(ui);
+}
+
+void ContentPage::DrawGettingBusyCard(trg::Ui& ui, bool busy) {
+  const bool chosen = ui.settings().GetBool(kGettingBusySetting, true);
+  if (chosen != getting_busy_ && !busy) {
+    getting_busy_ = chosen;
+    Refresh();
+  }
+  const content::GettingBusyRequirement requirement = content::CheckGettingBusy(State());
+  const bool met = requirement == content::GettingBusyRequirement::kMet;
+
+  CardView card;
+  card.title = Tr("Getting Busy Bonus Pack");
+  card.detail = Tr("Additional weapons, Agency vehicles and gameplay activities.");
+  switch (requirement) {
+    case content::GettingBusyRequirement::kMet:
+      card.status = Tr(chosen ? "Active" : "Off");
+      card.tone = chosen ? Tone::kGood : Tone::kNeutral;
+      break;
+    case content::GettingBusyRequirement::kTitleUpdate:
+      card.status = Tr("Requires Title Update 6 and Free-For-All Pack");
+      card.tone = Tone::kWarn;
+      break;
+    case content::GettingBusyRequirement::kFreeForAll:
+      card.status = Tr("Requires Free-For-All Pack");
+      card.tone = Tone::kWarn;
+      break;
+    case content::GettingBusyRequirement::kUnverified:
+      card.status = Tr("Free-For-All Pack could not be verified. Reinstall it from your original package.");
+      card.tone = Tone::kWarn;
+      break;
+  }
+  card.choice = CardChoice{{Tr("Off"), Tr("On")}, chosen ? 1 : 0, met};
+  int picked = -1;
+  DrawCard(ui, card, busy, &picked);
+  if (picked >= 0 && met) {
+    ui.settings().SetBool(kGettingBusySetting, picked == 1);
+  }
 }
 
 void ContentPage::BrowseAndInstall(const char* what, ContentKind expected) {
@@ -300,7 +364,7 @@ void ContentPage::BrowseAndInstall(const char* what, ContentKind expected) {
   if (task_.running()) {
     return;
   }
-  const std::string picked = trg::BrowseForFile(what, {{"Xbox 360 package", "*"}});
+  const std::string picked = trg::BrowseForFile(Tr(what), {{Tr("Xbox 360 package"), "*"}});
   if (!picked.empty()) {
     StartInstall(PathFromUtf8(picked), expected == ContentKind::kTitleUpdate, expected);
   }
@@ -321,7 +385,7 @@ void ContentPage::InstallPackage(const std::filesystem::path& package) {
   const ContentMessage message = DescribeContent(ContentStatus::kNotDlcPackage);
   failure_ = message.title;
   failure_text_ = message.text;
-  status_("Install failed: " + failure_, 8.0);
+  status_(TrFormat("Install failed: %s", {Tr(failure_)}), 8.0);
 }
 
 void ContentPage::StartInstall(const std::filesystem::path& package, bool update, ContentKind expected) {
@@ -424,9 +488,9 @@ void ContentPage::Finish(const Outcome& outcome) {
       name = kTitleUpdateName;
     }
     REXLOG_INFO("{} {}", name, removal ? "removed" : "installed");
-    std::string text = name + (removal ? " removed." : " installed.");
+    std::string text = TrFormat(removal ? "%s removed." : "%s installed.", {name});
     if (outcome.kind == Outcome::Kind::kInstallUpdate) {
-      text += " Free-For-All Pack can be installed now.";
+      text += std::string(" ") + Tr("Free-For-All Pack can be installed now.");
     }
     status_(text, 6.0);
     return;
@@ -434,13 +498,13 @@ void ContentPage::Finish(const Outcome& outcome) {
   const ContentMessage message = DescribeContent(result);
   if (result.status == ContentStatus::kCancelled) {
     REXLOG_INFO("Install cancelled");
-    status_(message.title + ". " + message.text, 6.0);
+    status_(Tr(message.title) + ". " + Tr(message.text), 6.0);
     return;
   }
   REXLOG_WARN("{} failed: {} ({})", removal ? "Removal" : "Install", message.title, result.detail);
   failure_ = message.title;
   failure_text_ = message.text;
-  status_(std::string(removal ? "Removal failed: " : "Install failed: ") + failure_, 8.0);
+  status_(TrFormat(removal ? "Removal failed: %s" : "Install failed: %s", {Tr(failure_)}), 8.0);
 }
 
 void ContentPage::DrawRemoveDialog(trg::Ui& ui) {
@@ -473,12 +537,12 @@ void ContentPage::DrawRemoveDialog(trg::Ui& ui) {
   const RemoveTarget target = *remove_target_;
   const bool saves_switch = target.update && content::RemovalSwitchesSaves(snapshot_.State());
   ImGui::PushFont(ui.fonts().semibold, ui.fonts().size * 1.1f);
-  ImGui::TextUnformatted(("Remove " + target.name).c_str());
+  ImGui::TextUnformatted(TrFormat("Remove %s", {target.name}).c_str());
   ImGui::PopFont();
   ImGui::Dummy(ImVec2(0, 6 * s));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::PushTextWrapPos(0.0f);
-  ImGui::TextUnformatted(saves_switch
+  ImGui::TextUnformatted(Tr(saves_switch
                              ? "Your Title Update 6 progress will be preserved.\n"
                                "If no base-game save exists, the base game will start with a new save.\n"
                                "You can install the package again later."
@@ -486,16 +550,16 @@ void ContentPage::DrawRemoveDialog(trg::Ui& ui) {
                              ? "This removes the installed update from this PC. Your saves are not touched.\n"
                                "You can install the package again later."
                              : "This removes the installed files from this PC. Your saves are not touched.\n"
-                               "You can install the package again later.");
+                               "You can install the package again later."));
   ImGui::PopTextWrapPos();
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 14 * s));
 
-  bool cancel = ImGui::Button("Cancel", ImVec2(150 * s, 0));
+  bool cancel = ImGui::Button(Tr("Cancel"), ImVec2(150 * s, 0));
   ImGui::SetItemDefaultFocus();
   ImGui::SameLine();
   PushDangerButton(t);
-  const bool remove = ImGui::Button("Remove", ImVec2(150 * s, 0));
+  const bool remove = ImGui::Button(Tr("Remove"), ImVec2(150 * s, 0));
   ImGui::PopStyleColor(4);
 
   cancel |= ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);

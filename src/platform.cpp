@@ -1,6 +1,8 @@
 #include "platform.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -11,7 +13,6 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <shellscalingapi.h>
-#include <xinput.h>
 #else
 #include <fstream>
 
@@ -19,27 +20,24 @@
 #include <unistd.h>
 
 #include <SDL3/SDL.h>
+#include <imgui.h>
 #endif
 
-#include <fmt/format.h>
-#include <imgui.h>
+#include <format>
 
-#include <rex/filesystem.h>
-#include <rex/logging.h>
+#include <rex/platform/file.h>
+#include <rex/logging/logger.h>
 
 #include "active_log.h"
+#include "crash_dump.h"
 #include "crash_report.h"
 #include "dpi.h"
+#include "launcher_transition.h"
+#include "log_path.h"
 #include "relaunch_command.h"
+#include "renderer_setting.h"
 #include "session_log.h"
-
-#if defined(_WIN32)
-// The NVIDIA Optimus and AMD switchable graphics drivers run programs exporting these on the discrete GPU.
-extern "C" {
-__declspec(dllexport) DWORD NvOptimusEnablement = 1;
-__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
-}
-#endif
+#include "setting_access.h"
 
 namespace crackdown {
 namespace {
@@ -68,6 +66,8 @@ BOOL CALLBACK AddMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM user) {
   found.top = info.rcMonitor.top;
   found.width = info.rcMonitor.right - info.rcMonitor.left;
   found.height = info.rcMonitor.bottom - info.rcMonitor.top;
+  found.work_left = info.rcWork.left;
+  found.work_top = info.rcWork.top;
   found.work_width = info.rcWork.right - info.rcWork.left;
   found.work_height = info.rcWork.bottom - info.rcWork.top;
   found.primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
@@ -80,20 +80,58 @@ BOOL CALLBACK AddMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM user) {
   return TRUE;
 }
 
-BOOL CALLBACK AddWorkArea(HMONITOR monitor, HDC, LPRECT, LPARAM user) {
-  MONITORINFO info{};
-  info.cbSize = sizeof(info);
-  if (GetMonitorInfoW(monitor, &info)) {
-    reinterpret_cast<std::vector<Rect>*>(user)->push_back(
-        {info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom});
-  }
-  return TRUE;
-}
-
 PreShowPlan g_plan;
 WindowPlacement g_saved;
 HHOOK g_hook = nullptr;
 std::optional<PreShowResult> g_result;
+bool g_pre_show_cloak = false;
+std::atomic<bool> g_error_ui_active{false};
+
+using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+
+DwmSetWindowAttributeFn LoadDwmSetWindowAttribute() {
+  static const DwmSetWindowAttributeFn fn = []() -> DwmSetWindowAttributeFn {
+    if (HMODULE dll = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+      if (FARPROC proc = GetProcAddress(dll, "DwmSetWindowAttribute")) {
+        return reinterpret_cast<DwmSetWindowAttributeFn>(reinterpret_cast<void*>(proc));
+      }
+    }
+    return nullptr;
+  }();
+  return fn;
+}
+
+void ApplyDwmCloak(HWND hwnd, bool cloaked) {
+  if (!hwnd || !IsWindow(hwnd)) {
+    return;
+  }
+  if (const auto set_attr = LoadDwmSetWindowAttribute()) {
+    constexpr DWORD kDwmwaCloak = 13;
+    const BOOL value = cloaked ? TRUE : FALSE;
+    set_attr(hwnd, kDwmwaCloak, &value, sizeof(value));
+  }
+}
+
+void ApplyDwmDarkFrame(HWND hwnd) {
+  if (!hwnd || !IsWindow(hwnd)) {
+    return;
+  }
+  if (const auto set_attr = LoadDwmSetWindowAttribute()) {
+    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+    const BOOL enabled = TRUE;
+    set_attr(hwnd, kDwmwaUseImmersiveDarkMode, &enabled, sizeof(enabled));
+  }
+}
+
+static_assert(kHandoffShowCommand == SW_SHOWNORMAL);
+
+// Moving onto a display of another scale makes SDL keep the client size and take only the suggested origin; the
+// second call lands once the window already has the target display's scale.
+void SetWindowRectAcrossDpi(HWND window, const Rect& rect) {
+  for (int pass = 0; pass < 2; ++pass) {
+    SetWindowPos(window, nullptr, rect.left, rect.top, rect.width(), rect.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+}
 
 LRESULT CALLBACK PreShowProc(int code, WPARAM wparam, LPARAM lparam) {
   const auto* message = reinterpret_cast<const CWPSTRUCT*>(lparam);
@@ -102,12 +140,16 @@ LRESULT CALLBACK PreShowProc(int code, WPARAM wparam, LPARAM lparam) {
     HHOOK hook = g_hook;
     g_hook = nullptr;
     const HWND window = message->hwnd;
+    ApplyDwmDarkFrame(window);
+    if (g_pre_show_cloak) {
+      ApplyDwmCloak(window, true);
+      g_pre_show_cloak = false;
+    }
     RECT before;
     GetWindowRect(window, &before);
     g_result = PreShowResult{{{before.left, before.top, before.right, before.bottom}, false}, g_saved};
     if (g_plan.normal) {
-      SetWindowPos(window, nullptr, g_plan.normal->left, g_plan.normal->top, g_plan.normal->width(),
-                   g_plan.normal->height(), SWP_NOZORDER | SWP_NOACTIVATE);
+      SetWindowRectAcrossDpi(window, *g_plan.normal);
     }
     if (g_plan.maximized) {
       ShowWindow(window, SW_MAXIMIZE);
@@ -118,97 +160,10 @@ LRESULT CALLBACK PreShowProc(int code, WPARAM wparam, LPARAM lparam) {
   return CallNextHookEx(g_hook, code, wparam, lparam);
 }
 
-using XInputGetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
-
-XInputGetStateFn LoadXInput() {
-  for (const wchar_t* name : {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"}) {
-    if (HMODULE dll = LoadLibraryW(name)) {
-      if (FARPROC proc = GetProcAddress(dll, "XInputGetState")) {
-        return reinterpret_cast<XInputGetStateFn>(reinterpret_cast<void*>(proc));
-      }
-    }
-  }
-  return nullptr;
-}
-
-DWORD GetPadState(DWORD pad, XINPUT_STATE* state) {
-  static const XInputGetStateFn get_state = LoadXInput();
-  return get_state ? get_state(pad, state) : ERROR_DEVICE_NOT_CONNECTED;
-}
-
-struct ButtonKey {
-  ImGuiKey key;
-  WORD mask;
-};
-constexpr ButtonKey kButtonKeys[] = {
-    {ImGuiKey_GamepadStart, XINPUT_GAMEPAD_START},
-    {ImGuiKey_GamepadBack, XINPUT_GAMEPAD_BACK},
-    {ImGuiKey_GamepadFaceDown, XINPUT_GAMEPAD_A},
-    {ImGuiKey_GamepadFaceRight, XINPUT_GAMEPAD_B},
-    {ImGuiKey_GamepadFaceLeft, XINPUT_GAMEPAD_X},
-    {ImGuiKey_GamepadFaceUp, XINPUT_GAMEPAD_Y},
-    {ImGuiKey_GamepadDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT},
-    {ImGuiKey_GamepadDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT},
-    {ImGuiKey_GamepadDpadUp, XINPUT_GAMEPAD_DPAD_UP},
-    {ImGuiKey_GamepadDpadDown, XINPUT_GAMEPAD_DPAD_DOWN},
-};
-
-struct StickKey {
-  ImGuiKey key;
-  bool horizontal;
-  int dead_zone;
-  int full;
-};
-constexpr StickKey kStickKeys[] = {
-    {ImGuiKey_GamepadLStickLeft, true, -XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, -32768},
-    {ImGuiKey_GamepadLStickRight, true, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, 32767},
-    {ImGuiKey_GamepadLStickUp, false, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, 32767},
-    {ImGuiKey_GamepadLStickDown, false, -XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, -32768},
-};
-
 #else
 
 constexpr char kApplicationId[] = "io.github.saulob.crackdown";
 constexpr char kIconName[] = "crackdown.png";
-
-struct ButtonKey {
-  ImGuiKey key;
-  SDL_GamepadButton button;
-};
-constexpr ButtonKey kButtonKeys[] = {
-    {ImGuiKey_GamepadStart, SDL_GAMEPAD_BUTTON_START},
-    {ImGuiKey_GamepadBack, SDL_GAMEPAD_BUTTON_BACK},
-    {ImGuiKey_GamepadFaceDown, SDL_GAMEPAD_BUTTON_SOUTH},
-    {ImGuiKey_GamepadFaceRight, SDL_GAMEPAD_BUTTON_EAST},
-    {ImGuiKey_GamepadFaceLeft, SDL_GAMEPAD_BUTTON_WEST},
-    {ImGuiKey_GamepadFaceUp, SDL_GAMEPAD_BUTTON_NORTH},
-    {ImGuiKey_GamepadDpadLeft, SDL_GAMEPAD_BUTTON_DPAD_LEFT},
-    {ImGuiKey_GamepadDpadRight, SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
-    {ImGuiKey_GamepadDpadUp, SDL_GAMEPAD_BUTTON_DPAD_UP},
-    {ImGuiKey_GamepadDpadDown, SDL_GAMEPAD_BUTTON_DPAD_DOWN},
-};
-
-// The dead zone XInput uses for the left stick. SDL's Y axis points down.
-constexpr int kStickDeadZone = 7849;
-struct StickKey {
-  ImGuiKey key;
-  SDL_GamepadAxis axis;
-  int direction;
-};
-constexpr StickKey kStickKeys[] = {
-    {ImGuiKey_GamepadLStickLeft, SDL_GAMEPAD_AXIS_LEFTX, -1},
-    {ImGuiKey_GamepadLStickRight, SDL_GAMEPAD_AXIS_LEFTX, 1},
-    {ImGuiKey_GamepadLStickUp, SDL_GAMEPAD_AXIS_LEFTY, -1},
-    {ImGuiKey_GamepadLStickDown, SDL_GAMEPAD_AXIS_LEFTY, 1},
-};
-
-SDL_Gamepad* OpenFirstGamepad() {
-  int count = 0;
-  SDL_JoystickID* ids = SDL_GetGamepads(&count);
-  SDL_Gamepad* pad = ids && count > 0 ? SDL_OpenGamepad(ids[0]) : nullptr;
-  SDL_free(ids);
-  return pad;
-}
 
 struct FontFamily {
   const char* regular;
@@ -242,7 +197,7 @@ SDL_Window* LauncherWindow() {
 }
 
 std::filesystem::path IconFile() {
-  return rex::filesystem::GetExecutableFolder() / ".." / "share" / "icons" / "hicolor" / "256x256" / "apps" /
+  return rex::platform::GetExecutableFolder() / ".." / "share" / "icons" / "hicolor" / "256x256" / "apps" /
          kIconName;
 }
 
@@ -266,8 +221,14 @@ std::filesystem::path PortFolder() {
     return std::filesystem::path(appimage).parent_path();
   }
 #endif
-  return rex::filesystem::GetExecutableFolder();
+  return rex::platform::GetExecutableFolder();
 }
+
+std::filesystem::path ShippedConfigFile() {
+  return rex::platform::GetExecutableFolder() / "crackdown.toml";
+}
+
+std::filesystem::path BundledFontFolder() { return rex::platform::GetExecutableFolder() / "fonts"; }
 
 std::filesystem::path NextLogFile(const std::filesystem::path& folder, std::string_view name) {
   std::error_code ec;
@@ -283,7 +244,7 @@ std::filesystem::path NextLogFile(const std::filesystem::path& folder, std::stri
       last = std::max(last, std::atoi(file.c_str() + prefix.size()));
     }
   }
-  return folder / fmt::format("{}{:03d}.log", prefix, last + 1);
+  return folder / std::format("{}{:03d}.log", prefix, last + 1);
 }
 
 const char* ArchitectureName() {
@@ -298,25 +259,29 @@ const char* ArchitectureName() {
 #endif
 }
 
-const char* GraphicsBackendName() {
-#if defined(_WIN32)
-  return "Direct3D 12";
-#else
-  return "Vulkan";
-#endif
+bool UsesVulkan() {
+  return SelectsVulkan(SettingText("gpu"));
 }
 
-void InstallCrashReports() {
-#if defined(_WIN32)
-  const std::filesystem::path file = ActiveLogFile();
+const char* GraphicsBackendName() {
+  return UsesVulkan() ? "Vulkan" : "Direct3D 12";
+}
+
+void InstallCrashReports(const std::filesystem::path& log_file) {
+  const std::filesystem::path file = log_file.empty() ? ActiveLogFile() : log_file;
   if (file.empty()) {
-    REXLOG_WARN("Windows crash reporting disabled: the current log file could not be resolved");
+    REXLOG_WARN("Crash reporting disabled: the current log file could not be resolved");
     return;
   }
   std::error_code ec;
   const std::filesystem::path absolute = std::filesystem::absolute(file, ec);
   InstallCrashReporting(Utf8(ec ? file : absolute).c_str());
-  REXLOG_INFO("Windows crash reporting enabled for current log.");
+  REXLOG_INFO("Crash reporting enabled for current log.");
+}
+
+void ShutdownCrashReports() {
+#if defined(_WIN32)
+  ShutdownCrashDumpSupport();
 #endif
 }
 
@@ -369,18 +334,24 @@ std::vector<MonitorInfo> ListMonitors() {
     MonitorInfo found;
     SDL_Rect bounds{};
     if (SDL_GetDisplayBounds(displays[i], &bounds)) {
-      found.left = bounds.x;
-      found.top = bounds.y;
+      found.left = found.work_left = bounds.x;
+      found.top = found.work_top = bounds.y;
       found.width = found.work_width = bounds.w;
       found.height = found.work_height = bounds.h;
     }
     SDL_Rect usable{};
     if (SDL_GetDisplayUsableBounds(displays[i], &usable) && usable.w > 0 && usable.h > 0) {
+      found.work_left = usable.x;
+      found.work_top = usable.y;
       found.work_width = usable.w;
       found.work_height = usable.h;
     }
     if (const float scale = SDL_GetDisplayContentScale(displays[i]); scale > 0.0f) {
       found.scale = scale;
+    }
+    // Wayland sizes windows and displays in points; the desktop mode's density converts them to pixels.
+    if (const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(displays[i]); mode && mode->pixel_density > 0.0f) {
+      found.pixel_density = mode->pixel_density;
     }
     found.primary = displays[i] == primary;
     monitors.push_back(found);
@@ -413,8 +384,12 @@ void ShowFatalMessage(const std::string& text) {
   MessageBoxA(nullptr, text.c_str(), kWindowTitle, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }
 
-void RunLauncherWithoutGraphics(const GraphicsFallbackInfo&) {
-  ShowFatalMessage(kGraphicsUnavailableText);
+void RunLauncherWithoutGraphics(const GraphicsFallbackInfo& info) {
+  if (g_error_ui_active.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  ShowFatalMessage(info.error_report.empty() ? std::string(kGraphicsUnavailableText) : info.error_report);
+  g_error_ui_active.store(false, std::memory_order_release);
 }
 
 bool GraphicalSessionAvailable() {
@@ -423,8 +398,45 @@ bool GraphicalSessionAvailable() {
 
 std::vector<Rect> WorkAreas() {
   std::vector<Rect> areas;
-  EnumDisplayMonitors(nullptr, nullptr, AddWorkArea, reinterpret_cast<LPARAM>(&areas));
+  for (const MonitorInfo& monitor : ListMonitors()) {
+    areas.push_back({monitor.work_left, monitor.work_top, monitor.work_left + monitor.work_width,
+                     monitor.work_top + monitor.work_height});
+  }
   return areas;
+}
+
+DpiWindowSize WindowFrameSize(const MonitorInfo& display) {
+  RECT rect{0, 0, 0, 0};
+  const UINT dpi = UINT(std::lround(double(ValidDpiScale(display.scale)) * kBaseDpi));
+  if (!AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi)) {
+    return {};
+  }
+  return {rect.right - rect.left, rect.bottom - rect.top};
+}
+
+std::optional<DpiWindowSize> PlaceGameWindow(void* native_handle, int monitor, int client_width, int client_height) {
+  const HWND window = static_cast<HWND>(native_handle);
+  const MonitorInfo display = MonitorForSetting(monitor);
+  if (!window || !IsWindow(window) || display.work_width <= 0 || client_width <= 0 || client_height <= 0) {
+    return std::nullopt;
+  }
+  if (IsZoomed(window) || IsIconic(window)) {
+    ShowWindow(window, SW_RESTORE);
+  }
+  const UINT dpi = UINT(std::lround(double(ValidDpiScale(display.scale)) * kBaseDpi));
+  const DWORD style = DWORD(GetWindowLongPtrW(window, GWL_STYLE));
+  const DWORD ex_style = DWORD(GetWindowLongPtrW(window, GWL_EXSTYLE));
+  RECT frame{0, 0, 0, 0};
+  AdjustWindowRectExForDpi(&frame, style, FALSE, ex_style, dpi);
+  const DpiWindowSize frame_size{frame.right - frame.left, frame.bottom - frame.top};
+  const DpiWindowSize client = FitClientToWorkArea({client_width, client_height},
+                                                   {display.work_width, display.work_height}, frame_size);
+  const int width = client.width + frame_size.width;
+  const int height = client.height + frame_size.height;
+  const int left = display.work_left + (display.work_width - width) / 2;
+  const int top = std::max(display.work_top, display.work_top + (display.work_height - height) / 2);
+  SetWindowRectAcrossDpi(window, {left, top, left + width, top + height});
+  return client;
 }
 
 std::optional<WindowState> QueryWindowState(void* native_handle) {
@@ -458,12 +470,36 @@ void ApplyWindowPlacement(void* native_handle, const WindowPlacement& placement)
   }
 }
 
-void InstallPreShowPlacement(const PreShowPlan& plan, const WindowPlacement& saved) {
-  if (g_hook || !plan.Needed()) {
+void SetWindowStartupCloak(void* native_handle, bool cloaked) {
+  ApplyDwmCloak(static_cast<HWND>(native_handle), cloaked);
+}
+
+void RequestPreShowStartupCloak(bool enable) {
+  g_pre_show_cloak = enable;
+  if (enable && !g_hook) {
+    g_result.reset();
+    g_hook = SetWindowsHookExW(WH_CALLWNDPROC, PreShowProc, nullptr, GetCurrentThreadId());
+  }
+}
+
+void CompleteLauncherHandoff(void* native_handle) {
+  const HWND window = static_cast<HWND>(native_handle);
+  if (!window || !IsWindow(window)) {
     return;
   }
+  if (IsIconic(window)) {
+    ShowWindow(window, SW_SHOWNORMAL);
+  }
+  SetForegroundWindow(window);
+}
+
+void InstallPreShowPlacement(const PreShowPlan& plan, const WindowPlacement& saved) {
+  // The startup cloak request may have installed the hook already; the plan still has to reach it.
   g_plan = plan;
   g_saved = saved;
+  if (g_hook || (!plan.Needed() && !g_pre_show_cloak)) {
+    return;
+  }
   g_result.reset();
   g_hook = SetWindowsHookExW(WH_CALLWNDPROC, PreShowProc, nullptr, GetCurrentThreadId());
 }
@@ -473,6 +509,7 @@ std::optional<PreShowResult> TakePreShowResult() {
     UnhookWindowsHookEx(g_hook);
     g_hook = nullptr;
   }
+  g_pre_show_cloak = false;
   std::optional<PreShowResult> result = g_result;
   g_result.reset();
   return result;
@@ -500,6 +537,8 @@ bool RelaunchSelf(std::wstring_view extra_args) {
   std::wstring command_line = GetCommandLineW();
   command_line += L' ';
   command_line += extra_args;
+  command_line += L' ';
+  command_line += kLauncherHandoffWideArg;
   wchar_t exe[MAX_PATH];
   if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) {
     CancelSessionLogHandoff();
@@ -507,6 +546,8 @@ bool RelaunchSelf(std::wstring_view extra_args) {
   }
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
+  startup.dwFlags = STARTF_USESHOWWINDOW;
+  startup.wShowWindow = kHandoffShowCommand;
   PROCESS_INFORMATION process{};
   if (!CreateProcessW(exe, command_line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
                       &process)) {
@@ -517,46 +558,6 @@ bool RelaunchSelf(std::wstring_view extra_args) {
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
   return true;
-}
-
-void LauncherGamepad::Update(ImGuiIO& io) {
-  XINPUT_STATE state{};
-  if (pad_ < 0 || GetPadState(DWORD(pad_), &state) != ERROR_SUCCESS) {
-    pad_ = -1;
-    // Polling an empty slot is slow, so look for a controller once a second.
-    if (ImGui::GetTime() < next_scan_) {
-      return;
-    }
-    next_scan_ = ImGui::GetTime() + 1.0;
-    for (DWORD i = 0; i < XUSER_MAX_COUNT && pad_ < 0; ++i) {
-      if (GetPadState(i, &state) == ERROR_SUCCESS) {
-        pad_ = int(i);
-      }
-    }
-    if (pad_ < 0) {
-      return;
-    }
-  }
-  io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-  const XINPUT_GAMEPAD& pad = state.Gamepad;
-  for (const ButtonKey& b : kButtonKeys) {
-    io.AddKeyEvent(b.key, (pad.wButtons & b.mask) != 0);
-  }
-  for (const StickKey& s : kStickKeys) {
-    const int value = s.horizontal ? pad.sThumbLX : pad.sThumbLY;
-    const float amount = std::clamp(float(value - s.dead_zone) / float(s.full - s.dead_zone), 0.0f, 1.0f);
-    io.AddKeyAnalogEvent(s.key, amount > 0.1f, amount);
-  }
-}
-
-void LauncherGamepad::Release(ImGuiIO& io) {
-  for (const ButtonKey& b : kButtonKeys) {
-    io.AddKeyEvent(b.key, false);
-  }
-  for (const StickKey& s : kStickKeys) {
-    io.AddKeyAnalogEvent(s.key, false, 0.0f);
-  }
-  pad_ = -1;
 }
 
 #else
@@ -836,7 +837,7 @@ bool GraphicalSessionAvailable() {
              "Run the game from a graphical session.\n"
              "DISPLAY is used for X11 and WAYLAND_DISPLAY for Wayland.\n",
              stderr);
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
   return false;
 }
 
@@ -910,16 +911,48 @@ void ApplyWindowIcon() {
 
 std::vector<Rect> WorkAreas() {
   std::vector<Rect> areas;
+  std::vector<MonitorInfo> monitors = ListMonitors();
+  std::stable_partition(monitors.begin(), monitors.end(), [](const MonitorInfo& m) { return m.primary; });
+  for (const MonitorInfo& monitor : monitors) {
+    areas.push_back({monitor.work_left, monitor.work_top, monitor.work_left + monitor.work_width,
+                     monitor.work_top + monitor.work_height});
+  }
+  return areas;
+}
+
+// SDL cannot report a decoration size before a window exists; this is a typical title bar.
+DpiWindowSize WindowFrameSize(const MonitorInfo& display) {
+  return {0, int(std::lround(40.0 * double(ValidDpiScale(display.scale))))};
+}
+
+// SDL window units: pixels on X11 and gamescope, points on Wayland, where the target display's pixel density converts
+// (the window's own density is 1 when its buffer is not high density, yet the compositor still scales it).
+std::optional<DpiWindowSize> PlaceGameWindow(void*, int monitor, int client_width, int client_height) {
+  SDL_Window* window = LauncherWindow();
+  if (!window || client_width <= 0 || client_height <= 0) {
+    return std::nullopt;
+  }
   int count = 0;
   SDL_DisplayID* displays = SDL_GetDisplays(&count);
-  for (int i = 0; displays && i < count; ++i) {
-    SDL_Rect usable{};
-    if (SDL_GetDisplayUsableBounds(displays[i], &usable) && usable.w > 0 && usable.h > 0) {
-      areas.push_back({usable.x, usable.y, usable.x + usable.w, usable.y + usable.h});
-    }
+  SDL_DisplayID display = SDL_GetPrimaryDisplay();
+  if (displays && monitor >= 1 && monitor <= count) {
+    display = displays[monitor - 1];
   }
   SDL_free(displays);
-  return areas;
+  SDL_Rect usable{};
+  if (!display || !SDL_GetDisplayUsableBounds(display, &usable) || usable.w <= 0 || usable.h <= 0) {
+    return std::nullopt;
+  }
+  SDL_RestoreWindow(window);
+  SDL_SyncWindow(window);
+  const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(display);
+  const float density = mode && mode->pixel_density > 0.0f ? mode->pixel_density : 1.0f;
+  const DpiWindowSize frame = WindowFrameSize({});
+  const DpiWindowSize client =
+      FitClientToWorkArea(PhysicalToWindowUnits({client_width, client_height}, density), {usable.w, usable.h}, frame);
+  SDL_SetWindowSize(window, client.width, client.height);
+  SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+  return client;
 }
 
 std::optional<WindowState> QueryWindowState(void*) {
@@ -954,6 +987,12 @@ void ApplyWindowPlacement(void*, const WindowPlacement& placement) {
     SDL_MaximizeWindow(window);
   }
 }
+
+void SetWindowStartupCloak(void*, bool) {}
+
+void RequestPreShowStartupCloak(bool) {}
+
+void CompleteLauncherHandoff(void*) {}
 
 void InstallPreShowPlacement(const PreShowPlan&, const WindowPlacement&) {}
 
@@ -996,57 +1035,6 @@ bool RelaunchSelf(std::wstring_view extra_args) {
     return false;
   }
   return true;
-}
-
-void LauncherGamepad::Update(ImGuiIO& io) {
-  SDL_Gamepad* pad = pad_ >= 0 ? SDL_GetGamepadFromID(SDL_JoystickID(pad_)) : nullptr;
-  if (!pad || !SDL_GamepadConnected(pad)) {
-    if (pad) {
-      SDL_CloseGamepad(pad);
-    }
-    pad_ = -1;
-    if (ImGui::GetTime() < next_scan_) {
-      return;
-    }
-    next_scan_ = ImGui::GetTime() + 1.0;
-    // Started here and quit in Release; SDL counts the starts, so the game's own input is unaffected.
-    if (!subsystem_ && !(subsystem_ = SDL_InitSubSystem(SDL_INIT_GAMEPAD))) {
-      return;
-    }
-    pad = OpenFirstGamepad();
-    if (!pad) {
-      return;
-    }
-    pad_ = int(SDL_GetGamepadID(pad));
-  }
-  io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-  for (const ButtonKey& b : kButtonKeys) {
-    io.AddKeyEvent(b.key, SDL_GetGamepadButton(pad, b.button));
-  }
-  for (const StickKey& s : kStickKeys) {
-    const int value = s.direction * int(SDL_GetGamepadAxis(pad, s.axis));
-    const float amount = std::clamp(float(value - kStickDeadZone) / float(32767 - kStickDeadZone), 0.0f, 1.0f);
-    io.AddKeyAnalogEvent(s.key, amount > 0.1f, amount);
-  }
-}
-
-void LauncherGamepad::Release(ImGuiIO& io) {
-  for (const ButtonKey& b : kButtonKeys) {
-    io.AddKeyEvent(b.key, false);
-  }
-  for (const StickKey& s : kStickKeys) {
-    io.AddKeyAnalogEvent(s.key, false, 0.0f);
-  }
-  if (pad_ >= 0) {
-    if (SDL_Gamepad* pad = SDL_GetGamepadFromID(SDL_JoystickID(pad_))) {
-      SDL_CloseGamepad(pad);
-    }
-  }
-  pad_ = -1;
-  if (subsystem_) {
-    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
-    subsystem_ = false;
-  }
 }
 
 #endif

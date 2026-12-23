@@ -4,9 +4,13 @@
 #include <cmath>
 #include <cstdint>
 
+namespace rex::hid {
+class IInputSystem;
+}  // namespace rex::hid
+
 namespace rex::ui {
-class Window;
-}
+class IUISystem;
+}  // namespace rex::ui
 
 namespace crackdown::mouse_look {
 
@@ -95,22 +99,31 @@ inline bool DirectLookAllowed(bool direct_enabled, bool focused, bool blocked, b
   return CanAcquireCapture(direct_enabled, focused, blocked) && captured;
 }
 
-// Installs the window listener and enables the camera hooks. Safe to call once
-// the window exists.
-void Install(rex::ui::Window* window);
+// Direct look turns the camera without the pad; co-op lockstep carries only pad input to the other peer.
+inline bool MouseDrivesStick(bool direct, bool lockstep) { return !direct || lockstep; }
+
+// Registers the focus and DPI listener and enables the camera hooks. Call on the UI thread once the window exists.
+void Install(rex::ui::IUISystem& ui, rex::hid::IInputSystem& input);
 void Uninstall();
 
-// Applies the current keyboard/mouse settings to the runtime. Call after the
-// launcher's settings reach the cvars.
+// Applies the current keyboard/mouse settings: turns hid.mnk_mouse_stick off for direct look (see MouseDrivesStick).
+// Call after the launcher's settings reach the settings registry.
 void Configure();
+
+// While set, the mouse drives the right stick instead of the camera.
+void SetLockstep(bool active);
+
+// Direct look is on, the window has focus and no overlay holds the mouse.
+bool IsActive();
 
 // Suspends direct look while a menu, overlay or ImGui capture owns the mouse.
 void SetBlocked(bool blocked);
 
-// Capture ownership. A click inside gameplay requests capture; controller,
-// overlay, focus loss and menu keys release it.
+// Releasing suspends the SDK's pointer lock so the cursor is free; the next click in the focused window, or an overlay
+// closing, captures again.
 void SetCaptured(bool captured);
 void ReleaseCapture();
+bool TryCapture();
 
 // Camera hooks: adds the accumulated mouse turn to the game's new yaw/pitch
 // (radians) for this player-camera update. Returns false when the registers

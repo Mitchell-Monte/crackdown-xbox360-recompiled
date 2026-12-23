@@ -5,6 +5,9 @@
 #>
 $ErrorActionPreference = 'Stop'
 $ReleaseCheck = Join-Path $PSScriptRoot 'package-release.ps1'
+. (Join-Path $PSScriptRoot 'build-common.ps1')
+. (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
+$RuntimeFiles = @(Get-RexglueStagedNames 'Release' (Get-RexglueLayout (Split-Path $PSScriptRoot -Parent) 'Release'))
 $StageRoot = Join-Path ([IO.Path]::GetTempPath()) 'crackdown_release_check'
 $Cases = [ordered]@{
     'fresh extraction' = $null
@@ -35,10 +38,12 @@ try {
     foreach ($case in $Cases.Keys) {
         $stage = Join-Path $StageRoot ($case -replace '\W', '_')
         New-Item -ItemType Directory -Force (Join-Path $stage 'licenses'), (Join-Path $stage 'glyphs'),
-            (Join-Path $stage 'assets\launcher') | Out-Null
-        foreach ($leaf in 'crackdown.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'crackdown.toml',
+            (Join-Path $stage 'fonts'), (Join-Path $stage 'assets\launcher') | Out-Null
+        foreach ($leaf in @('crackdown.exe', 'trg-updater.exe') + $RuntimeFiles + @('crackdown.toml',
             'README.txt', 'LICENSE', 'licenses\ReXGlue-LICENSE.txt', 'licenses\THIRD-PARTY-LICENSES.txt',
-            'glyphs\button_glyphs.dds', 'glyphs\button_glyphs.toml', 'assets\launcher\header-art.png') {
+            'glyphs\button_glyphs.dds', 'glyphs\button_glyphs.toml', 'assets\launcher\header-art.png',
+            'assets\launcher\sponsor-heart.png', 'fonts\LiberationSans-Regular.ttf', 'fonts\LICENSE-LiberationSans.txt',
+            'fonts\NotoSansCJKjp-Regular-Subset.otf', 'fonts\LICENSE-NotoSansCJK.txt')) {
             Set-Content -LiteralPath (Join-Path $stage $leaf) -Value 'placeholder'
         }
         $extra = $Cases[$case]
@@ -52,7 +57,7 @@ try {
             }
         }
         $global:LASTEXITCODE = 0
-        & $ReleaseCheck -VerifyOnly $stage *> $null
+        & $ReleaseCheck -VerifyOnly $stage -SkipBinaryChecks *> $null
         $accepted = $LASTEXITCODE -eq 0
         if ($accepted -ne ($null -eq $extra)) {
             Write-Host "  FAIL $case"

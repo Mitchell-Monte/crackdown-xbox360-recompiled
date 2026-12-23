@@ -13,17 +13,14 @@
 #include <mutex>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "settings.h"
 
-REXCVAR_DEFINE_INT32(crackdown_harpoon_bolt_seconds, 300, "Crackdown",
-                     "Harpoon bolts disappear this many seconds after they are fired (0 = never, as retail). Both "
-                     "co-op copies must match.");
 
 namespace crackdown {
 void HarpoonBoltStep(PPCContext& ctx, uint8_t* base, uint32_t tick);
@@ -86,7 +83,7 @@ void crackdown::hooks::BoltDestroyed(PPCContext& ctx, uint8_t* base, GuestFuncti
 }
 
 void crackdown::HarpoonBoltStep(PPCContext& ctx, uint8_t* base, uint32_t tick) {
-  const int32_t seconds = REXCVAR_GET(crackdown_harpoon_bolt_seconds);
+  const int32_t seconds = crackdown::Settings().harpoon_bolt_seconds.Get();
   if (seconds <= 0 || tick == 0) return;
   const uint32_t lifetime = uint32_t(seconds) * kTicksPerSecond;
 

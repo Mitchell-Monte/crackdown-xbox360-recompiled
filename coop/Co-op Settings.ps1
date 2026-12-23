@@ -9,29 +9,23 @@ $copies = @('A', 'B') | ForEach-Object { Join-Path $root "$_\user_data\settings.
 $iniPath = Join-Path $root 'launcher.ini'
 $choices = @(25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000)
 
-function Read-Setting([string]$path, [string]$key) {
-  if (-not (Test-Path $path)) { return $null }
-  foreach ($line in [IO.File]::ReadAllLines($path)) {
-    if ($line -match "^\s*$key\s*=\s*(\S+)") { return $Matches[1].Trim('"') }
-  }
-  return $null
-}
+. (Join-Path $root 'CoopToml.ps1')
 
-function Write-Setting([string]$path, [string]$key, [string]$value) {
-  $text = if (Test-Path $path) { [IO.File]::ReadAllText($path) } else { '' }
+# launcher.ini: plain key = value lines.
+function Write-Ini([string]$key, [string]$value) {
+  $text = if (Test-Path $iniPath) { [IO.File]::ReadAllText($iniPath) } else { '' }
   $pattern = "(?m)^\s*$key\s*=.*$"
-  if ($text -match $pattern) {
-    $text = [regex]::Replace($text, $pattern, "$key = $value")
-  } else {
+  if ($text -match $pattern) { $text = [regex]::Replace($text, $pattern, "$key = $value") }
+  else {
     if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $text += "`n" }
     $text += "$key = $value`n"
   }
-  [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
+  [IO.File]::WriteAllText($iniPath, $text, (New-Object Text.UTF8Encoding $false))
 }
 
 # A setting's value in both copies (the default where a copy has none) and whether they match.
 function Current([string]$key, [string]$default) {
-  $values = @($copies | ForEach-Object { $v = Read-Setting $_ $key; if ($null -eq $v) { $default } else { $v } })
+  $values = @($copies | ForEach-Object { $v = Read-Toml $_ $key; if ($null -eq $v) { $default } else { $v } })
   [pscustomobject]@{ Value = $values[0]; Same = ($values[0] -eq $values[1]) }
 }
 
@@ -101,8 +95,8 @@ if (Test-Path $iniPath) {
 Add-Page 'Game'
 $t = 14
 $rows = @(
-  (Add-Row 'Pedestrians' 'How many people walk the streets' $t 'crackdown_crowd_density'),
-  (Add-Row 'Pedestrian limit' 'Most people alive at once (experimental above 1500)' ($t += $rowStep) 'crackdown_crowd_cap' @(1500, 3000, 4500, 6000) 1500 '')
+  (Add-Row 'Pedestrians' 'How many people walk the streets' $t 'crackdown.crowd_density'),
+  (Add-Row 'Pedestrian limit' 'Most people alive at once (experimental above 1500)' ($t += $rowStep) 'crackdown.crowd_cap' @(1500, 3000, 4500, 6000) 1500 '')
 )
 
 $trafficOptions = @(25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000)
@@ -114,18 +108,18 @@ $trafficBox = Add-Box $t ($trafficOptions | ForEach-Object { Option-Text $_ 100 
 $carOptions = @('32', '64', '128', '255')
 Add-Label 'Most cars' 'Cars the city can hold (255 needs a strong PC)' ($t += $rowStep)
 if (-not $ini.cars) {  # no choice saved yet: show what copy A uses
-  $built = Read-Setting $copies[0] 'crackdown_vehicle_instances'
+  $built = Read-Toml $copies[0] 'crackdown.vehicle_instances'
   $ini.cars = if ($built -and [int]$built -ge 255) { '255' } elseif ($built -and [int]$built -ge 128) { '128' } elseif ($built -and [int]$built -ge 64) { '64' } else { '32' }
 }
 $carsIndex = [array]::IndexOf($carOptions, $ini.cars); if ($carsIndex -lt 0) { $carsIndex = 0 }
 $carsBox = Add-Box $t @('32 (normal)', '64', '128', '255') $carsIndex
 
 $rows += @(
-  (Add-Row 'Explosions' 'How far blasts reach and how hard they throw' ($t += $rowStep) 'crackdown_explosion_size' @(50, 100, 200, 300, 500, 1000, 2500)),
-  (Add-Row 'Gang aggression' 'How fast gangs hunt you, and how long' ($t += $rowStep) 'crackdown_gang_aggression' @(100, 150, 200, 300, 500, 1000)),
-  (Add-Choice 'Agency heat' 'Killing civilians brings Peacekeeper squads' ($t += $rowStep) 'crackdown_agency_heat' @('false', 'true') @('Original', 'On') 'true'),
-  (Add-Choice 'Gang heat stars' 'Heat shown as stars at the top right' ($t += $rowStep) 'crackdown_show_gang_stars' @('false', 'true') @('Hidden', 'Shown') 'true'),
-  (Add-Choice 'Skip intro' 'Start at the title screen' ($t += $rowStep) 'crackdown_skip_intro' @('false', 'true') @('Off', 'On') 'false')
+  (Add-Row 'Explosions' 'How far blasts reach and how hard they throw' ($t += $rowStep) 'crackdown.explosion_size' @(50, 100, 200, 300, 500, 1000, 2500)),
+  (Add-Row 'Gang aggression' 'How fast gangs hunt you, and how long' ($t += $rowStep) 'crackdown.gang_aggression' @(100, 150, 200, 300, 500, 1000)),
+  (Add-Choice 'Agency heat' 'Killing civilians brings Peacekeeper squads' ($t += $rowStep) 'crackdown.agency_heat' @('false', 'true') @('Original', 'On') 'true'),
+  (Add-Choice 'Gang heat stars' 'Heat shown as stars at the top right' ($t += $rowStep) 'crackdown.show_gang_stars' @('false', 'true') @('Hidden', 'Shown') 'true'),
+  (Add-Choice 'Skip intro' 'Start at the title screen' ($t += $rowStep) 'crackdown.skip_intro' @('false', 'true') @('Off', 'On') 'false')
 )
 
 # ---- Screen: players, monitors and the window. ----
@@ -180,9 +174,9 @@ $displayIndex = [array]::IndexOf($displayOptions, "$($ini.display)"); if ($displ
 $displayBox = Add-Box $t @('Fullscreen', 'Window 1280x720', 'Window 1600x900', 'Window 1920x1080', 'Window 2560x1440') $displayIndex
 
 $rows += @(
-  (Add-Choice 'Frame rate (1 player)' 'Co-op always runs at the console''s 30' ($t += $rowStep) 'crackdown_frame_rate' @('30', '60', '90', '120', '144', '165', '240', '0') @('30 FPS (Original)', '60 FPS (Recommended)', '90 FPS', '120 FPS', '144 FPS', '165 FPS', '240 FPS', 'Unlimited') '60'),
-  (Add-Choice 'FPS in window title' 'Shows the frame rate in the title bar' ($t += $rowStep) 'crackdown_show_fps' @('false', 'true') @('Off', 'On') 'true'),
-  (Add-Choice 'Frame counter' 'Frame rate in the corner (F2 while playing)' ($t += $rowStep) 'crackdown_show_frame_counter' @('false', 'true') @('Hidden', 'Shown') 'false')
+  (Add-Choice 'Frame rate' '1 player. Co-op runs at 30 (coop_fps in launcher.ini)' ($t += $rowStep) 'crackdown.frame_rate' @('30', '60', '90', '120', '144', '165', '240', '0') @('30 FPS (Original)', '60 FPS (Recommended)', '90 FPS', '120 FPS', '144 FPS', '165 FPS', '240 FPS', 'Unlimited') '60'),
+  (Add-Choice 'FPS in window title' 'Shows the frame rate in the title bar' ($t += $rowStep) 'crackdown.show_fps' @('false', 'true') @('Off', 'On') 'true'),
+  (Add-Choice 'Frame counter' 'Frame rate in the corner (F2 while playing)' ($t += $rowStep) 'crackdown.show_frame_counter' @('false', 'true') @('Hidden', 'Shown') 'false')
 )
 
 # ---- Graphics: the same for both players. ----
@@ -191,18 +185,17 @@ $t = 14
 # resolution_scale: the game draws at 1 to 4 times its own picture (1280x720 at 16:9). Kept in launcher.ini.
 $sharpOptions = @('1', '2', '3', '4')
 Add-Label 'Render resolution' 'Higher is sharper and much harder on the GPU' $t
-$sharpNow = if ("$($ini.render_scale)" -match '^[1-4]$') { $ini.render_scale } else { Read-Setting $copies[0] 'resolution_scale' }
+$sharpNow = if ("$($ini.render_scale)" -match '^[1-4]$') { $ini.render_scale } else { Read-Toml $copies[0] 'crackdown.resolution_scale' }
 $sharpIndex = [array]::IndexOf($sharpOptions, "$sharpNow"); if ($sharpIndex -lt 0) { $sharpIndex = 0 }
 $sharpBox = Add-Box $t @('Original (720p)', '2x (1440p)', '3x (4K)', '4x (5K)') $sharpIndex
 
 $rows += @(
-  (Add-Choice 'Upscaling' 'AMD FSR 1 scales to the screen sharper' ($t += $rowStep) 'present_effect' @('bilinear', 'fsr', 'cas') @('Bilinear', 'AMD FSR 1', 'AMD CAS (sharpen)') 'bilinear' -Quote),
-  (Add-Choice 'Anti-aliasing' 'Smooths jagged edges. Extreme is softer' ($t += $rowStep) 'swap_post_effect' @('none', 'fxaa', 'fxaa_extreme') @('Off', 'FXAA', 'FXAA Extreme') 'none' -Quote),
-  (Add-Choice 'Internal render' 'Draws lower, then scales up: faster, softer' ($t += $rowStep) 'internal_render_scale' @('100', '75', '50') @('100% Native', '75% Performance', '50% Low-end') '100'),
-  (Add-Choice 'Multisampling' 'Try 4x only if you see graphics problems' ($t += $rowStep) 'crackdown_msaa_compatibility' @('false', 'true') @('2x MSAA', '4x MSAA (Compatibility)') 'false'),
-  (Add-Choice 'Texture filtering' 'Keeps textures sharp at an angle' ($t += $rowStep) 'anisotropic_override' @('-1', '0', '2', '3', '4', '5') @('Game', 'Off', '2x', '4x', '8x', '16x') '3'),
-  (Add-Choice 'VSync' 'On stops tearing; Off for G-Sync/FreeSync' ($t += $rowStep) 'd3d12_allow_variable_refresh_rate_and_tearing' @('false', 'true') @('On', 'Off') 'true'),
-  (Add-Choice 'Presentation' 'Letterbox keeps the shape; Stretch fills' ($t += $rowStep) 'present_letterbox' @('true', 'false') @('Letterbox', 'Stretch') 'true')
+  (Add-Choice 'Anti-aliasing' 'Smooths jagged edges. Extreme is softer' ($t += $rowStep) 'gpu.xenos.swap_post_effect' @('none', 'fxaa', 'fxaa_extreme') @('Off', 'FXAA', 'FXAA Extreme') 'none' -Quote),
+  (Add-Choice 'Internal render' 'Draws lower, then scales up: faster, softer' ($t += $rowStep) 'gpu.xenos.internal_render_scale' @('100', '75', '50') @('100% Native', '75% Performance', '50% Low-end') '100'),
+  (Add-Choice 'Multisampling' 'Off is fastest. 4x only for graphics problems' ($t += $rowStep) 'crackdown.msaa_mode' @('off', '2x', '4x') @('Off', '2x MSAA', '4x MSAA') '2x' -Quote),
+  (Add-Choice 'Texture filtering' 'Keeps textures sharp at an angle' ($t += $rowStep) 'gpu.anisotropic_override' @('-1', '0', '2', '3', '4', '5') @('Game', 'Off', '2x', '4x', '8x', '16x') '3'),
+  (Add-Choice 'VSync' 'On stops tearing; Off for G-Sync/FreeSync' ($t += $rowStep) 'gpu.d3d12.allow_tearing' @('false', 'true') @('On', 'Off') 'true'),
+  (Add-Choice 'Presentation' 'Letterbox keeps the shape; Stretch fills' ($t += $rowStep) 'gpu.xenos.present_letterbox' @('true', 'false') @('Letterbox', 'Stretch') 'true')
 )
 
 function Update-Mode {
@@ -232,18 +225,18 @@ function Save-All {
   foreach ($row in $rows) {
     $value = $row.Options[$row.Box.SelectedIndex]
     if ($row.Quote) { $value = "`"$value`"" }
-    foreach ($path in $copies) { Write-Setting $path $row.Key $value }
+    foreach ($path in $copies) { Set-Toml $path $row.Key $value }
   }
-  Write-Setting $iniPath 'players' $(if ($playersBox.SelectedIndex -eq 0) { '1' } else { '2' })
-  Write-Setting $iniPath 'screen' $(if ($screenBox.SelectedIndex -eq 1) { 'split' } else { 'two' })
-  Write-Setting $iniPath 'traffic' $trafficOptions[$trafficBox.SelectedIndex]
-  Write-Setting $iniPath 'cars' $carOptions[$carsBox.SelectedIndex]
+  Write-Ini 'players' $(if ($playersBox.SelectedIndex -eq 0) { '1' } else { '2' })
+  Write-Ini 'screen' $(if ($screenBox.SelectedIndex -eq 1) { 'split' } else { 'two' })
+  Write-Ini 'traffic' $trafficOptions[$trafficBox.SelectedIndex]
+  Write-Ini 'cars' $carOptions[$carsBox.SelectedIndex]
   $p2 = $p2Box.SelectedIndex
   if ($p2 -eq $p1Box.SelectedIndex -and $screens.Count -gt 1) { $p2 = if ($p1Box.SelectedIndex -eq 0) { 1 } else { 0 } }
-  Write-Setting $iniPath 'p1_monitor' ($p1Box.SelectedIndex + 1)
-  Write-Setting $iniPath 'p2_monitor' ($p2 + 1)
-  Write-Setting $iniPath 'display' $displayOptions[$displayBox.SelectedIndex]
-  Write-Setting $iniPath 'render_scale' $sharpOptions[$sharpBox.SelectedIndex]
+  Write-Ini 'p1_monitor' ($p1Box.SelectedIndex + 1)
+  Write-Ini 'p2_monitor' ($p2 + 1)
+  Write-Ini 'display' $displayOptions[$displayBox.SelectedIndex]
+  Write-Ini 'render_scale' $sharpOptions[$sharpBox.SelectedIndex]
 }
 
 $save = New-Object Windows.Forms.Button

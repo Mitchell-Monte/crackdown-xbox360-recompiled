@@ -55,6 +55,20 @@ void TestValues() {
   CHECK(GraphicsAdapterOptions({}).empty());
   options = GraphicsAdapterOptions({{0, "Same"}, {1, "Same"}});
   CHECK(options[0].second == "Same (0)" && options[1].second == "Same (1)");
+
+  // Default metadata fields remain zeroed/empty when omitted from aggregate initializers.
+  CHECK(adapters[0].vendor_id == 0 && adapters[0].device_id == 0);
+  CHECK(adapters[0].dedicated_vram_bytes == 0 && adapters[0].available_vram_bytes == 0);
+  CHECK(adapters[0].driver_version.empty());
+
+  // Explicit metadata does not alter adapter resolution or UI labels.
+  const std::vector<GraphicsAdapter> with_meta = {
+      {0, "Test GPU A", 0x10DE, 0x2684, 8ull << 30, 6ull << 30, "32.0.15.6603"},
+      {2, "Test GPU B", 0x1002, 0x744C, 16ull << 30, 12ull << 30, "31.0.24033.1003"},
+  };
+  CHECK(ResolveGraphicsAdapter("2", with_meta) == 2);
+  CHECK(with_meta[0].driver_version == "32.0.15.6603");
+  CHECK(with_meta[1].vendor_id == 0x1002 && with_meta[1].dedicated_vram_bytes == (16ull << 30));
 }
 
 #if defined(_WIN32)
@@ -76,7 +90,38 @@ void TestEnumerationMatchesRuntime() {
     CHECK(factory->EnumAdapters1(UINT(adapters[i].index), &adapter) == S_OK);
     DXGI_ADAPTER_DESC1 desc;
     CHECK(adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE));
+    CHECK(adapters[i].vendor_id == desc.VendorId && adapters[i].device_id == desc.DeviceId);
   }
+}
+#elif defined(CRACKDOWN_FAKE_VULKAN_LIB)
+void TestVulkanEnumeration() {
+  setenv("CRACKDOWN_FAKE_VULKAN", "cpu:llvmpipe;integrated:AMD Custom GPU 0405;discrete:AMD Radeon RX 7800 XT", 1);
+  unsetenv("CRACKDOWN_FAKE_VULKAN_FAIL");
+  unsetenv("MESA_VK_DEVICE_SELECT");
+  unsetenv("DRI_PRIME");
+  unsetenv("VK_LOADER_DEVICE_SELECT");
+  unsetenv("__NV_PRIME_RENDER_OFFLOAD");
+  const std::vector<GraphicsAdapter> adapters = ListVulkanAdapters(CRACKDOWN_FAKE_VULKAN_LIB);
+  CHECK(adapters.size() == 2);
+  if (adapters.size() == 2) {
+    CHECK(adapters[0].index == 2 && adapters[0].name == "AMD Radeon RX 7800 XT");
+    CHECK(adapters[1].index == 1 && adapters[1].name == "AMD Custom GPU 0405");
+    CHECK(adapters[0].dedicated_vram_bytes == (uint64_t(4) << 30));
+    CHECK(!adapters[0].driver_version.empty());
+  }
+  // When an environment device-selection variable is set, preserve the loader's order.
+  setenv("MESA_VK_DEVICE_SELECT", "1002:163f", 1);
+  const std::vector<GraphicsAdapter> env_adapters = ListVulkanAdapters(CRACKDOWN_FAKE_VULKAN_LIB);
+  CHECK(env_adapters.size() == 2);
+  if (env_adapters.size() == 2) {
+    CHECK(env_adapters[0].index == 1 && env_adapters[0].name == "AMD Custom GPU 0405");
+    CHECK(env_adapters[1].index == 2 && env_adapters[1].name == "AMD Radeon RX 7800 XT");
+  }
+  unsetenv("MESA_VK_DEVICE_SELECT");
+  setenv("CRACKDOWN_FAKE_VULKAN_FAIL", "create", 1);
+  CHECK(ListVulkanAdapters(CRACKDOWN_FAKE_VULKAN_LIB).empty());
+  unsetenv("CRACKDOWN_FAKE_VULKAN_FAIL");
+  unsetenv("CRACKDOWN_FAKE_VULKAN");
 }
 #endif
 
@@ -86,6 +131,8 @@ int main() {
   TestValues();
 #if defined(_WIN32)
   TestEnumerationMatchesRuntime();
+#elif defined(CRACKDOWN_FAKE_VULKAN_LIB)
+  TestVulkanEnumeration();
 #endif
   return check::Finish("graphics_adapter_tests");
 }

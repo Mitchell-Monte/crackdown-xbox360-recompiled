@@ -16,7 +16,7 @@ return_on_true = true
 [[midasm_hook]]
 address = 0x82B2A274
 name = "crackdown_massive_server_count_guard"
-registers = ["r1"]
+registers = ["ctx"]
 after_instruction = false
 
 [[midasm_hook]]
@@ -68,6 +68,12 @@ registers = ["f0", "f13"]
 after_instruction = true
 
 [[midasm_hook]]
+address = 0x8231EAA0
+name = "crackdown_jump_launch_displacement"
+registers = ["f1", "f2", "r3", "r30"]
+after_instruction = false
+
+[[midasm_hook]]
 address = 0x822E72B8
 name = "crackdown_ragdoll_pose_dt"
 registers = ["f1", "r30"]
@@ -88,7 +94,7 @@ after_instruction = true
 [[midasm_hook]]
 address = 0x8239E708
 name = "crackdown_projectile_probe_dt"
-registers = ["r1"]
+registers = ["ctx"]
 after_instruction = false
 
 [[midasm_hook]]
@@ -98,10 +104,89 @@ registers = ["f0"]
 after_instruction = true
 
 [[midasm_hook]]
+address = 0x8236D92C
+name = "crackdown_crowd_move_step"
+registers = ["f0"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x8236DAA8
+name = "crackdown_crowd_smoothing_step"
+registers = ["ctx"]
+after_instruction = true
+
+# The crowd's pedestrian pool hands a slot to a new pedestrian here (r3): per-pedestrian timing state starts clean.
+[[midasm_hook]]
+address = 0x82366814
+name = "crackdown_crowd_ped_spawn"
+registers = ["r3"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x82366368
+name = "crackdown_crowd_integrate_step"
+registers = ["ctx"]
+after_instruction = true
+
+[[midasm_hook]]
 address = 0x8244D8D4
 name = "crackdown_cosmetic_timer_step"
 registers = ["f13"]
 after_instruction = true
+
+[[midasm_hook]]
+address = 0x8254F810
+name = "crackdown_tu6_update_step"
+registers = ["f29"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x825676E8
+name = "crackdown_tu6_tick_fade"
+registers = ["r11", "f0"]
+after_instruction = false
+jump_address_on_true = 0x82567714
+
+# Free Aim: the camera takes its aim view on the lock flag, which only a locked target raises.
+[[midasm_hook]]
+address = 0x822B1D94
+name = "crackdown_free_aim_camera_lock"
+registers = ["r31"]
+after_instruction = false
+
+# Free Aim: the aim view's no-target path would turn the controller to the character's heading.
+[[midasm_hook]]
+address = 0x822B8A14
+name = "crackdown_free_aim_camera_yaw"
+registers = ["f1", "r31"]
+after_instruction = false
+
+# Free Aim: GetTarget falls back to the candidate, but the aim view's target branch reads the locked target.
+[[midasm_hook]]
+address = 0x822B8398
+name = "crackdown_free_aim_view_target"
+registers = ["r3", "r31"]
+after_instruction = false
+
+# Free Aim: the aim view's no-target path overwrites the controller pitch with its own framing pitch.
+[[midasm_hook]]
+address = 0x822B8BBC
+name = "crackdown_free_aim_camera_pitch"
+registers = ["f13", "r31"]
+after_instruction = false
+
+# Free Aim: leaving the unlocked aim view, the camera mode change re-aims the controller at a stale target point.
+[[midasm_hook]]
+address = 0x822B3028
+name = "crackdown_free_aim_exit_pitch"
+registers = ["f0", "r31"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x822B30C4
+name = "crackdown_free_aim_exit_yaw"
+registers = ["f1", "r31"]
+after_instruction = false
 
 [[midasm_hook]]
 address = 0x822B763C
@@ -269,13 +354,6 @@ name = "crackdown_explosion_size_scale"
 registers = ["r25"]
 after_instruction = true
 
-# Diagnostic: log the guest call chain that builds each vehicle (vehicle constructor entry, after mflr r12).
-[[midasm_hook]]
-address = 0x82515238
-name = "crackdown_vehicle_spawn_log"
-registers = ["r12", "r1"]
-after_instruction = true
-
 # Traffic density: the population manager's city traffic target (r8, after `lwz r8,80(r1)`) is scaled by
 # crackdown_traffic_density, and the per-kind caps in the population tuning are scaled with it.
 [[midasm_hook]]
@@ -305,13 +383,6 @@ address = 0x824BD250
 name = "crackdown_coop_ready_record"
 registers = ["r3"]
 after_instruction = false
-
-# Diagnostic: log every co-op network error code (cCWSystemLink::ReportError, after `mflr r12`).
-[[midasm_hook]]
-address = 0x82406A78
-name = "crackdown_net_error_log"
-registers = ["r4", "r12", "r1"]
-after_instruction = true
 
 # Diagnostic: co-op stall tracing in cSyncManager::CanAdvance (after `mr r31,r3`, r31 = manager).
 [[midasm_hook]]
@@ -883,9 +954,168 @@ name = "crackdown_crowd_reloc"
 registers = ["r30"]
 after_instruction = true
 
+# Fits the HUD and XUI 1280x720 frame to 16:9 proportions inside wider or narrower pictures (src/aspect_render.cpp):
+# HUD vertex batches around each DrawVerticesUP, the two HUD world-to-frame projections, and the XUI viewport ortho.
 [[midasm_hook]]
-address = 0x82282384
-name = "crackdown_null_audio_release"
+address = 0x82418998
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8241899C
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8242157C
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82421580
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82421624
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82421628
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8244A9A4
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8244A9A8
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8244A9E0
+name = "crackdown_hud_fit_vertices"
+registers = ["r5", "r6"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8244A9E4
+name = "crackdown_hud_restore_vertices"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82429F9C
+name = "crackdown_hud_marker_x"
+registers = ["f13"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82429FA8
+name = "crackdown_hud_marker_y"
+registers = ["f0"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8243CFCC
+name = "crackdown_hud_target_marker"
+registers = ["f0", "f13"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x827927B0
+name = "crackdown_xui_frame_ortho"
+registers = ["r5"]
+after_instruction = false
+
+# DISP-F4B862: the font transform every HUD and XUI string uses, XUI text clipping and XUI video quads.
+
+[[midasm_hook]]
+address = 0x82458228
+name = "crackdown_font_fit_transform"
+registers = ["r3", "r5"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8245822C
+name = "crackdown_font_restore_transform"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x824597C4
+name = "crackdown_xui_text_scissor"
+registers = ["r3", "r4"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x822AAA70
+name = "crackdown_xui_video_fit_vertices"
+registers = ["r3", "r5", "r6", "r7"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x827859A8
+name = "crackdown_xur_splash_backdrop"
+registers = ["r29"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8269A44C
+name = "crackdown_xui_picture_matrix"
+registers = ["r3", "r5"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x827933C0
+name = "crackdown_xui_figure_fill"
+registers = ["r4", "r11"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x82793450
+name = "crackdown_xui_figure_fill_restore"
+registers = []
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x8277307C
+name = "crackdown_xui_element_opacity"
 registers = ["r3", "r4", "r31"]
 after_instruction = false
-jump_address_on_true = 0x82282388
+
+[[midasm_hook]]
+address = 0x8234353C
+name = "crackdown_grenade_throw_decision"
+registers = ["r10", "r11", "r31", "r30"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x823435B4
+name = "crackdown_grenade_throw_spent"
+registers = ["r31"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x822BE4E8
+name = "crackdown_simulated_camera_aspect"
+registers = ["f12"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x822BEF2C
+name = "crackdown_simulated_camera_aspect"
+registers = ["f13"]
+after_instruction = true

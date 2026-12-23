@@ -1,6 +1,8 @@
 #include "settings.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -10,79 +12,48 @@
 
 #include <toml++/toml.hpp>
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 #include "trg/settings.h"
 
 #include "aspect_ratio.h"
+#include "cheat_online_lock.h"
 #include "cheats.h"
+#include "controller_glyphs.h"
+#include "field_of_view.h"
 #include "frame_timing.h"
+#include "free_aim_rules.h"
 #include "graphics_adapters.h"
 #include "internal_render_scale.h"
 #include "keybinds.h"
 #include "language_setting.h"
 #include "mouse_look.h"
 #include "multisampling.h"
+#include "online_setting.h"
 #include "platform.h"
+#include "player_name.h"
 #include "presentation_setting.h"
+#include "renderer_setting.h"
+#include "retired_settings.h"
 #include "settings_file.h"
-
-REXCVAR_DEFINE_BOOL(crackdown_launcher, true, "Crackdown",
-                    "Show the launcher before the game starts (hold Shift at start to force it)");
-REXCVAR_DEFINE_BOOL(crackdown_skip_launcher, false, "Crackdown",
-                    "Skip the launcher once (set when the launcher restarts the game)");
-REXCVAR_DEFINE_INT32(crackdown_frame_rate, 60, "Crackdown",
-                     "Frame rate: 30 (the console's), 60, 90, 120, 144, 165, 240, or 0 for unlimited; other values "
-                     "use 60");
-REXCVAR_DEFINE_BOOL(crackdown_show_fps, true, "Crackdown", "Show the frame rate in the window title");
-REXCVAR_DEFINE_BOOL(crackdown_show_render_resolution, false, "Crackdown",
-                    "Show the render resolution in the window title");
-REXCVAR_DEFINE_BOOL(crackdown_show_frame_counter, false, "Crackdown",
-                    "Show the frame rate in the corner (F2 toggles it while playing)");
-REXCVAR_DEFINE_BOOL(crackdown_show_gang_stars, true, "Crackdown",
-                    "Show gang heat as 0-5 stars under the HUD's hunt warning");
-REXCVAR_DEFINE_BOOL(crackdown_agency_heat, true, "Crackdown",
-                    "Agency heat: civilian and Peacekeeper kills anger the Agency, whose Peacekeeper squads hunt you "
-                    "from 3 stars, better armed as the stars go up (blue stars)");
-REXCVAR_DEFINE_BOOL(crackdown_msaa_compatibility, false, "Crackdown",
-                    "Draw the game's 2x MSAA render targets with 4x MSAA, for GPUs or drivers whose native 2x "
-                    "MSAA misrenders (sets native_2x_msaa)");
-REXCVAR_DEFINE_STRING(crackdown_graphics_adapter, "auto", "Crackdown",
-                      "Graphics card: the index d3d12_adapter takes; anything else uses the first adapter (applied at start)");
-REXCVAR_DEFINE_STRING(crackdown_aspect_ratio, "16:9", "Crackdown",
-                      "Aspect ratio the game renders in: 16:9, 16:10, 21:9, 32:9, 4:3 or 5:4 (applied at start)");
-REXCVAR_DEFINE_STRING(crackdown_language, "en-US", "Crackdown",
-                      "Game language as a Local folder name, such as en-US or fr-FR (applied at start)");
-REXCVAR_DEFINE_INT32(crackdown_launcher_x, 0, "Crackdown", "Launcher window left edge, written by the launcher");
-REXCVAR_DEFINE_INT32(crackdown_launcher_y, 0, "Crackdown", "Launcher window top edge, written by the launcher");
-REXCVAR_DEFINE_INT32(crackdown_launcher_width, 0, "Crackdown",
-                     "Launcher window restored width, written by the launcher");
-REXCVAR_DEFINE_INT32(crackdown_launcher_height, 0, "Crackdown",
-                     "Launcher window restored height, written by the launcher");
-REXCVAR_DEFINE_BOOL(crackdown_launcher_maximized, false, "Crackdown", "Launcher window was maximized when closed");
-REXCVAR_DEFINE_BOOL(cheat_infinite_health, false, "Crackdown", "Infinite Health cheat");
-REXCVAR_DEFINE_INT32(cheat_movement_speed, 0, "Crackdown", "Movement Speed cheat: 0 (Off), 2, 4, 6, 8 or 10");
-REXCVAR_DEFINE_INT32(cheat_jump_height, 0, "Crackdown", "Jump Height cheat: 0 (Off), 2, 4, 6, 8 or 10");
-REXCVAR_DEFINE_BOOL(cheat_no_fall_damage, false, "Crackdown", "No Fall Damage cheat");
-REXCVAR_DEFINE_BOOL(cheat_infinite_ammo, false, "Crackdown", "Infinite Ammo cheat");
-REXCVAR_DEFINE_BOOL(cheat_infinite_vehicle_health, false, "Crackdown", "Infinite Vehicle Health cheat");
-REXCVAR_DEFINE_INT32(cheat_vehicle_speed, 0, "Crackdown", "Vehicle Speed cheat: 0 (Off), 2, 4 or 6");
-REXCVAR_DEFINE_INT32(crackdown_controller, -1, "Crackdown",
-                     "Controller this copy listens to: -1 any, else 0-3 in connection order (co-op on one PC)");
-REXCVAR_DEFINE_INT32(cheat_agility_orbs_on_map, 0, "Crackdown",
-                     "Uncollected agility orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
-REXCVAR_DEFINE_INT32(cheat_hidden_orbs_on_map, 0, "Crackdown",
-                     "Uncollected hidden orbs: 0 (Off), 1 (Minimap) or 2 (Minimap and world map)");
-REXCVAR_DEFINE_BOOL(crackdown_launcher_fullscreen, false, "Crackdown",
-                    "Launcher was left in its own F11 fullscreen, written by the launcher");
+#include "stored_settings.h"
+#include "window_size.h"
 
 namespace crackdown {
+
+CrackdownSettings& Settings() {
+  static CrackdownSettings settings;
+  return settings;
+}
+
 namespace {
 
 const std::vector<std::string> kGameSettingKeys = [] {
   std::vector<std::string> keys = {
       "crackdown_launcher",
       "crackdown_skip_intro",
+      free_aim::kSetting,
+      kGettingBusySetting,
       "crackdown_frame_rate",
       "crackdown_show_fps",
       "crackdown_show_render_resolution",
@@ -91,25 +62,28 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "window_width",
       "window_height",
       "monitor",
-      kTearingSetting,
       "crackdown_graphics_adapter",
       "crackdown_aspect_ratio",
+      fov::kSetting,
       kLanguageSetting,
+      kLocalPlayerNameKey,
       kLetterboxSetting,
       "resolution_scale",
       "internal_render_scale",
       "swap_post_effect",
-      "present_effect",
-      "crackdown_msaa_compatibility",
+      kMultisamplingSetting,
       "crackdown_detailed_logging",
       "anisotropic_override",
       "mnk_mode",
       "mnk_sensitivity",
+      "crackdown_sharp_hud_text",
+      "crackdown_button_prompts",
       "cheat_infinite_health",
       "cheat_movement_speed",
       "cheat_jump_height",
       "cheat_no_fall_damage",
       "cheat_infinite_ammo",
+      "cheat_infinite_grenades",
       "cheat_infinite_vehicle_health",
       "cheat_vehicle_speed",
       "crackdown_controller",
@@ -122,26 +96,67 @@ const std::vector<std::string> kGameSettingKeys = [] {
       "crackdown_gang_aggression",
       "crackdown_show_gang_stars",
       "crackdown_agency_heat",
+      kOnlineEnabledSetting,
+      kOnlineNameSetting,
+      kOnlineLobbySetting,
+      kOnlinePingSetting,
+      kOnlineConnectionTestSetting,
   };
+  for (std::string_view key : kVsyncOffSettings) {
+    keys.emplace_back(key);
+  }
   for (const KeyboardAction& action : kKeyboardActions) {
+    keys.emplace_back(action.key);
+  }
+  keys.emplace_back(kPcDrivingSetting);
+  for (const KeyboardAction& action : kGameplayActions) {
+    keys.emplace_back(action.key);
+  }
+  for (const KeyboardAction& action : kDrivingActions) {
     keys.emplace_back(action.key);
   }
   return keys;
 }();
 
-const std::vector<std::string> kWindowKeys = {
-    "window_width",
-    "window_height",
-    "monitor",
-    kTearingSetting,
-    "crackdown_graphics_adapter",
-};
+const std::vector<std::string> kWindowKeys = [] {
+  std::vector<std::string> keys = {
+      "window_width",
+      "window_height",
+      "monitor",
+      "crackdown_graphics_adapter",
+  };
+  for (std::string_view key : kVsyncOffSettings) {
+    keys.emplace_back(key);
+  }
+  return keys;
+}();
 
 // Cheats are read while the game runs, so changing one never needs a new process.
 bool IsCheatKey(std::string_view key) { return key.substr(0, 6) == "cheat_"; }
 
 // Settings the running session reads itself, so changing one never needs a new process.
-bool IsLiveKey(std::string_view key) { return IsCheatKey(key) || key == "crackdown_detailed_logging"; }
+bool IsLiveKey(std::string_view key) {
+  return IsCheatKey(key) || key == "crackdown_detailed_logging" || key == kButtonPromptsSetting ||
+         key == kLocalPlayerNameKey || key == fov::kSetting || key == kPcDrivingSetting ||
+         key.starts_with("crackdown_keybind_") || key.starts_with("crackdown_online_");
+}
+
+constexpr const char* kPlayerWindowKeys[] = {kFullscreenKey, "window_width", "window_height", "monitor"};
+
+// The player's window settings from before the launcher borrowed the window for itself.
+std::map<std::string, std::string, std::less<>> g_player_window;
+
+std::atomic<int> g_active_canvas_width{1280};
+std::atomic<bool> g_active_original_picture{true};
+
+// A registered binding holding no text is one the player cleared; the launcher keeps it apart from a missing one.
+std::string CapturedText(const std::string& key) {
+  std::string text = PlayerSettingText(key);
+  if (text.empty() && IsBindingKey(key) && FindSetting(key)) {
+    return kUnboundBinding;
+  }
+  return text;
+}
 
 bool IsWindowKey(std::string_view key) {
   return std::find(kWindowKeys.begin(), kWindowKeys.end(), key) != kWindowKeys.end();
@@ -162,18 +177,11 @@ std::string ClampedSensitivity(const std::string& value) {
 }
 
 std::string TomlValue(std::string_view key, const std::string& value) {
-  const rex::cvar::FlagEntry* info = rex::cvar::GetFlagInfo(key);
-  if (!info || info->type != rex::cvar::FlagType::String) {
+  const rex::SettingBase* info = FindSetting(key);
+  if (!info || (info->GetType() != rex::SettingType::kString && info->GetType() != rex::SettingType::kPath)) {
     return value;
   }
-  std::string quoted = "\"";
-  for (char c : value) {
-    if (c == '"' || c == '\\') {
-      quoted += '\\';
-    }
-    quoted += c;
-  }
-  return quoted + '"';
+  return TomlString(value);
 }
 
 std::optional<std::string> ConfigValue(const toml::table& table, std::string_view key) {
@@ -225,75 +233,210 @@ void LogSettingsCheck(const std::filesystem::path& path, const SettingsFileResul
   }
 }
 
+// The registry refuses the whole file at the first value a setting rejects. The player's other lines still apply, one by
+// one, and the refused ones are reported.
+void ApplyPlayerSettingsFile(const std::filesystem::path& path) {
+  rex::SettingsRegistry& registry = rex::GetSettingsRegistry();
+  if (registry.Load(path, rex::SettingLayer::kFile)) {
+    return;
+  }
+  toml::table table;
+  try {
+    table = toml::parse_file(Utf8(path));
+  } catch (const toml::parse_error& error) {
+    REXLOG_ERROR("Cannot read {}: {}", Utf8(path), error.what());
+    return;
+  }
+  // A dotted key such as kernel.user_language parses as nested tables.
+  const auto apply = [&registry](const auto& self, const toml::table& level, const std::string& prefix) -> void {
+    for (const auto& [key, node] : level) {
+      const std::string name = prefix.empty() ? std::string(key.str()) : prefix + "." + std::string(key.str());
+      if (const toml::table* child = node.as_table()) {
+        self(self, *child, name);
+        continue;
+      }
+      const std::optional<std::string> text = ConfigValue(level, key.str());
+      if (!text) {
+        continue;
+      }
+      if (!registry.SetText(rex::SettingLayer::kFile, name, *text)) {
+        REXLOG_WARN("Player setting {} = {} was refused and is ignored", name, *text);
+      }
+    }
+  };
+  apply(apply, table, {});
+}
+
+}  // namespace
+
+void MigrateRendererSetting(const std::filesystem::path& file) {
+  if (MigratePlayerSettings(file, [](const std::string& text) { return DropUnusableRendererSetting(text); })) {
+    REXLOG_WARN("{} named a renderer this build cannot use; the line was removed and the original kept as a .bak",
+                Utf8(file));
+  }
+}
+
+void MigrateRetiredSettings(const std::filesystem::path& file) {
+  if (MigratePlayerSettings(file, MigrateRetiredSettingNames)) {
+    REXLOG_INFO("{} used setting names ReXGlue retired; they now use the current names and the original is kept as a "
+                ".bak",
+                Utf8(file));
+  }
+}
+
+void MigrateStoredSettings(const std::filesystem::path& file) {
+  const auto migrate = [](const std::string& text) {
+    return MigrateStoredSettingNames(text, StoredSettingName, IsValidToml);
+  };
+  if (MigratePlayerSettings(file, migrate)) {
+    REXLOG_INFO("{} now stores the current setting names and no longer holds settings nothing reads; the original is "
+                "kept as a .bak",
+                Utf8(file));
+  }
+}
+
+namespace {
+
+// An old file can hold cheats that are on with Online Play on. They are written Off once, so turning Online Play off
+// later does not bring them back.
+void KeepSavedCheatsOffOnline(const std::filesystem::path& path) {
+  if (!Settings().online_enabled.Get()) {
+    return;
+  }
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec)) {
+    return;
+  }
+  trg::TextFileSettings file(Utf8(path));
+  StoredSettingsView stored(file);
+  if (!cheats::TurnOffSavedCheats(stored)) {
+    return;
+  }
+  if (file.Save()) {
+    ApplyPlayerSettingsFile(path);
+    REXLOG_INFO("Player settings: Online Play is on, so the saved cheats were turned Off");
+  } else {
+    REXLOG_ERROR("Cannot turn the saved cheats Off in {}", Utf8(path));
+  }
+}
+
 }  // namespace
 
 void LoadPlayerSettings(const std::filesystem::path& path) {
+  if (MigratePlayerSettings(path, MigrateLegacyMsaaSetting)) {
+    REXLOG_INFO("Player settings: the Multisampling choice moved to {}", kMultisamplingSetting);
+  }
+  MigrateRendererSetting(path);
+  MigrateRetiredSettings(path);
+  if (MigratePlayerSettings(path, DropRetiredLauncherLanguage)) {
+    REXLOG_INFO("Player settings: the launcher now follows {}; the old launcher language line was removed",
+                kLanguageSetting);
+  }
+  MigrateStoredSettings(path);
   const SettingsFileResult result = CheckPlayerSettings(path);
   LogSettingsCheck(path, result);
   if (result.state == SettingsFileState::kRepaired || result.state == SettingsFileState::kValid) {
-    rex::cvar::LoadConfig(path);
+    ApplyPlayerSettingsFile(path);
     REXLOG_INFO("Player settings: {}", Utf8(path));
+    MigrateWindowSizeSetting(path);
   }
+  SetButtonPromptPreference(ParseButtonPromptPreference(Settings().button_prompts.Get()));
+  KeepSavedCheatsOffOnline(path);
   SyncSavedCheats();
 }
 
 void SyncSavedCheats() {
   using cheats::Cheat;
-  cheats::SetSavedValue(Cheat::InfiniteHealth, REXCVAR_GET(cheat_infinite_health) ? 1 : 0);
-  cheats::SetSavedValue(Cheat::MovementSpeed, REXCVAR_GET(cheat_movement_speed));
-  cheats::SetSavedValue(Cheat::JumpHeight, REXCVAR_GET(cheat_jump_height));
-  cheats::SetSavedValue(Cheat::NoFallDamage, REXCVAR_GET(cheat_no_fall_damage) ? 1 : 0);
-  cheats::SetSavedValue(Cheat::InfiniteAmmo, REXCVAR_GET(cheat_infinite_ammo) ? 1 : 0);
-  cheats::SetSavedValue(Cheat::InfiniteVehicleHealth, REXCVAR_GET(cheat_infinite_vehicle_health) ? 1 : 0);
-  cheats::SetSavedValue(Cheat::VehicleSpeed, REXCVAR_GET(cheat_vehicle_speed));
-  cheats::SetSavedValue(Cheat::AgilityOrbsOnMap, REXCVAR_GET(cheat_agility_orbs_on_map));
-  cheats::SetSavedValue(Cheat::HiddenOrbsOnMap, REXCVAR_GET(cheat_hidden_orbs_on_map));
+  // The lock reads the effective Online Play value, so a command-line or environment override locks cheats as well.
+  const bool online = Settings().online_enabled.Get();
+  cheats::SetOnlineLocked(online);
+  const auto saved = [online](auto value) { return online ? 0 : int(value); };
+  cheats::SetSavedValue(Cheat::InfiniteHealth, saved(Settings().cheat_infinite_health.Get()));
+  cheats::SetSavedValue(Cheat::MovementSpeed, saved(Settings().cheat_movement_speed.Get()));
+  cheats::SetSavedValue(Cheat::JumpHeight, saved(Settings().cheat_jump_height.Get()));
+  cheats::SetSavedValue(Cheat::NoFallDamage, saved(Settings().cheat_no_fall_damage.Get()));
+  cheats::SetSavedValue(Cheat::InfiniteAmmo, saved(Settings().cheat_infinite_ammo.Get()));
+  cheats::SetSavedValue(Cheat::InfiniteGrenades, saved(Settings().cheat_infinite_grenades.Get()));
+  cheats::SetSavedValue(Cheat::InfiniteVehicleHealth, saved(Settings().cheat_infinite_vehicle_health.Get()));
+  cheats::SetSavedValue(Cheat::VehicleSpeed, saved(Settings().cheat_vehicle_speed.Get()));
+  cheats::SetSavedValue(Cheat::AgilityOrbsOnMap, saved(Settings().cheat_agility_orbs_on_map.Get()));
+  cheats::SetSavedValue(Cheat::HiddenOrbsOnMap, saved(Settings().cheat_hidden_orbs_on_map.Get()));
+}
+
+// Needs the player's monitor setting, so it runs once the file is loaded. Before SDL starts, only Windows reports the
+// display's scaling; elsewhere the factor is 1 and the numbers stay what the window system took them as.
+void MigrateWindowSizeSetting(const std::filesystem::path& path) {
+  const MonitorInfo display = MonitorForSetting(SettingInt("monitor", 0));
+  const double scale = display.width > 0 ? double(ValidDpiScale(display.scale)) : 1.0;
+  const int width = SettingInt("window_width", 0);
+  const int height = SettingInt("window_height", 0);
+  if (!MigratePlayerSettings(path, [scale](const std::string& text) { return MigrateWindowSizeUnits(text, scale); })) {
+    return;
+  }
+  ApplyPlayerSettingsFile(path);
+  REXLOG_INFO("Player settings: Window size is now physical pixels ({}x{} at {}% scaling is {}x{}); the original "
+              "file is kept as a .bak",
+              width, height, int(std::lround(scale * 100.0)), SettingInt("window_width", 0),
+              SettingInt("window_height", 0));
+}
+
+void RememberPlayerWindow() {
+  for (const char* key : kPlayerWindowKeys) {
+    g_player_window[key] = SettingText(key);
+  }
+}
+
+std::string PlayerSettingText(std::string_view key) {
+  const auto found = g_player_window.find(key);
+  return found == g_player_window.end() ? SettingText(key) : found->second;
+}
+
+int ActiveCanvasWidth() {
+  return g_active_canvas_width.load(std::memory_order_relaxed);
+}
+
+std::optional<double> ActiveCameraAspect() {
+  if (g_active_original_picture.load(std::memory_order_relaxed)) {
+    return std::nullopt;
+  }
+  return double(ActiveCanvasWidth()) / kCanvasHeight;
+}
+
+UiFit ActiveUiFit() {
+  const std::optional<double> aspect = ActiveCameraAspect();
+  return aspect ? UiFitFor(*aspect) : UiFit{};
 }
 
 WindowPlacement SavedLauncherPlacement() {
   struct Cvars {
-    int GetInt(const char* key, int) const { return std::atoi(rex::cvar::GetFlagByName(key).c_str()); }
-    bool GetBool(const char* key, bool) const { return rex::cvar::GetFlagByName(key) == "true"; }
+    int GetInt(const char* key, int) const { return std::atoi(SettingText(key).c_str()); }
+    bool GetBool(const char* key, bool) const { return SettingText(key) == "true"; }
   };
   return ReadPlacement(Cvars{});
 }
 
 bool SavedLauncherFullscreen() {
-  return REXCVAR_GET(crackdown_launcher_fullscreen);
+  return Settings().launcher_fullscreen.Get();
 }
-
-namespace {
-
-constexpr double kGameWindowDisplayShare = 0.9;
-
-std::pair<int, int> FitWindowSize(int width, int height, const MonitorInfo& display) {
-  if (display.work_width <= 0 || display.work_height <= 0 || display.scale <= 0.0f) {
-    return {width, height};
-  }
-  const int max_width = int(display.work_width * kGameWindowDisplayShare / display.scale);
-  const int max_height = int(display.work_height * kGameWindowDisplayShare / display.scale);
-  return {std::min(width, max_width), std::min(height, max_height)};
-}
-
-}  // namespace
 
 void FitWindowToDisplay() {
-  const int width = std::atoi(rex::cvar::GetFlagByName("window_width").c_str());
-  const int height = std::atoi(rex::cvar::GetFlagByName("window_height").c_str());
+  const int width = std::atoi(SettingText("window_width").c_str());
+  const int height = std::atoi(SettingText("window_height").c_str());
   if (width <= 0 || height <= 0) {
     return;
   }
-  const MonitorInfo display = MonitorForSetting(std::atoi(rex::cvar::GetFlagByName("monitor").c_str()));
-  if (display.width == 0) {
+  const MonitorInfo display = MonitorForSetting(std::atoi(SettingText("monitor").c_str()));
+  if (display.work_width <= 0 || display.work_height <= 0) {
     return;
   }
-  const auto [fit_width, fit_height] = FitWindowSize(width, height, display);
+  const auto [fit_width, fit_height] =
+      FitClientToWorkArea({width, height}, PhysicalWorkArea(display), WindowFrameSize(display));
   if (fit_width == width && fit_height == height) {
     return;
   }
   REXLOG_INFO("Window reduced from {}x{} to {}x{} to fit the display", width, height, fit_width, fit_height);
-  rex::cvar::SetFlagByName("window_width", std::to_string(fit_width));
-  rex::cvar::SetFlagByName("window_height", std::to_string(fit_height));
+  SetSettingText("window_width", std::to_string(fit_width));
+  SetSettingText("window_height", std::to_string(fit_height));
 }
 
 void GameSettings::Capture(const std::filesystem::path& player_file, const std::filesystem::path& shipped_config) {
@@ -302,11 +445,11 @@ void GameSettings::Capture(const std::filesystem::path& player_file, const std::
   saved_.clear();
   unregistered_.clear();
   for (const std::string& key : kGameSettingKeys) {
-    saved_[key] = rex::cvar::GetFlagByName(key);
+    saved_[key] = CapturedText(key);
     if (key == "crackdown_frame_rate") {
       saved_[key] = std::to_string(ParseFrameRate(saved_[key]));
     }
-    if (!rex::cvar::GetFlagInfo(key)) {
+    if (!FindSetting(key)) {
       unregistered_.insert(key);
     }
   }
@@ -316,12 +459,12 @@ void GameSettings::Capture(const std::filesystem::path& player_file, const std::
 void GameSettings::CaptureLateRegistered() {
   for (auto it = unregistered_.begin(); it != unregistered_.end();) {
     const std::string& key = *it;
-    if (!rex::cvar::GetFlagInfo(key)) {
+    if (!FindSetting(key)) {
       ++it;
       continue;
     }
     if (pending_[key].empty()) {
-      saved_[key] = pending_[key] = rex::cvar::GetFlagByName(key);
+      saved_[key] = pending_[key] = CapturedText(key);
     }
     it = unregistered_.erase(it);
   }
@@ -338,25 +481,31 @@ void GameSettings::Set(std::string_view key, std::string value) {
 
 bool GameSettings::Save() {
   std::vector<std::pair<std::string, std::string>> changes;
+  bool window_size = false;
   for (const auto& [key, value] : pending_) {
     const auto saved = saved_.find(key);
     if (saved == saved_.end() || saved->second != value) {
       changes.emplace_back(key, value);
+      window_size |= key == "window_width" || key == "window_height";
     }
   }
   if (changes.empty()) {
     return true;
   }
   for (const auto& [key, value] : changes) {
-    if (!rex::cvar::GetFlagInfo(key)) {
+    if (!FindSetting(key)) {
       REXLOG_ERROR("Cannot save {}: the setting is not registered", key);
       return false;
     }
   }
 
   trg::TextFileSettings file = OpenPlayerFile(player_file_);
+  StoredSettingsView stored(file);
   for (const auto& [key, value] : changes) {
-    file.Set(key, TomlValue(key, value));
+    stored.Set(key, TomlValue(key, value));
+  }
+  if (window_size) {
+    stored.Set(kWindowSizeUnitsKey, TomlValue(kWindowSizeUnitsKey, kPhysicalWindowUnits));
   }
   if (!file.Save()) {
     REXLOG_ERROR("Cannot write player settings to {}", Utf8(player_file_));
@@ -368,8 +517,9 @@ bool GameSettings::Save() {
 
 bool GameSettings::SaveNow(const SettingValues& values) {
   trg::TextFileSettings file = OpenPlayerFile(player_file_);
+  StoredSettingsView stored(file);
   for (const auto& [key, value] : values) {
-    file.Set(key, value);
+    stored.Set(key, TomlValue(key, value));
   }
   if (!file.Save()) {
     REXLOG_ERROR("Cannot write player settings to {}", Utf8(player_file_));
@@ -395,89 +545,153 @@ void GameSettings::ResetToDefaults() {
     REXLOG_WARN("Cannot read {}: {}", Utf8(shipped_config_), e.what());
   }
   for (const std::string& key : kGameSettingKeys) {
-    const rex::cvar::FlagEntry* info = rex::cvar::GetFlagInfo(key);
-    pending_[key] = ConfigValue(shipped, key).value_or(info ? info->default_value : std::string());
+    const rex::SettingBase* info = FindSetting(key);
+    pending_[key] = ConfigValue(shipped, key).value_or(info ? info->GetDefaultText() : std::string());
   }
 }
 
 void GameSettings::Apply() const {
   for (const auto& [key, value] : pending_) {
-    if (IsWindowKey(key) || key == kFullscreenKey || rex::cvar::GetFlagByName(key) == value) {
+    if (IsWindowKey(key) || key == kFullscreenKey || SettingText(key) == value) {
       continue;
     }
-    rex::cvar::SetFlagByName(key, key == "mnk_sensitivity" ? ClampedSensitivity(value) : value);
+    SetSettingText(key, key == "mnk_sensitivity" ? ClampedSensitivity(value) : value);
   }
-  ApplyAspectRatio();
+  const auto fullscreen = pending_.find(kFullscreenKey);
+  ApplyAspectRatio(rex::SettingLayer::kRuntime,
+                   fullscreen == pending_.end() ? std::nullopt : std::optional<bool>(fullscreen->second == "true"));
+  ApplyFieldOfView();
   ApplyInternalRenderPath();
+  ApplyResolutionScale();
   ApplyMultisampling();
+  SetSettingText("kernel.user_language", std::to_string(LanguageFor(Settings().language.Get()).xbox_language));
+  SetSettingText("kernel.user_country", std::to_string(kDefaultXboxCountry));
+  SetButtonPromptPreference(ParseButtonPromptPreference(Settings().button_prompts.Get()));
   mouse_look::Configure();
   SyncSavedCheats();
 }
 
 void GameSettings::ApplyDisplayMode() const {
   const auto pending = pending_.find(kFullscreenKey);
-  if (pending == pending_.end() || rex::cvar::GetFlagByName(kFullscreenKey) == pending->second) {
+  if (pending == pending_.end() || SettingText(kFullscreenKey) == pending->second) {
     return;
   }
-  rex::cvar::SetFlagByName(kFullscreenKey, pending->second);
+  SetSettingText(kFullscreenKey, pending->second);
 }
 
-void ApplyMultisampling() {
-  rex::cvar::SetFlagByName("native_2x_msaa",
-                           Native2xMsaaFor(REXCVAR_GET(crackdown_msaa_compatibility)) ? "true" : "false");
+void ApplyMultisampling(rex::SettingLayer layer) {
+  const Multisampling mode = ParseMultisampling(Settings().msaa_mode.Get());
+  SetSettingText("native_2x_msaa", Native2xMsaaFor(mode) ? "true" : "false", layer);
+  if (!SetSettingText("single_sample_surfaces", SingleSampleSurfacesFor(mode) ? "true" : "false", layer)) {
+    return;
+  }
+  REXLOG_INFO("Multisampling: requested {}, host samples for 2x/4x guest surfaces {}/{}, guest EDRAM layout kept",
+              MultisamplingText(mode), HostSampleCount(mode, 2, true), HostSampleCount(mode, 4, true));
 }
 
-// ReXGlue takes the guest video mode from the window cvars while a video_mode cvar holds its default. The window has
-// consumed them already, so clearing them leaves the video_mode cvars in charge.
-void ApplyAspectRatio() {
-  const AspectRatio aspect = ParseAspectRatio(REXCVAR_GET(crackdown_aspect_ratio));
-  const std::optional<WindowSize> picture = PinnedVideoMode(aspect);
+// The shipped config pins the video mode, so the window size never sets it and stays the player's.
+void ApplyAspectRatio(rex::SettingLayer layer, std::optional<bool> fullscreen) {
+  const AspectRatio aspect = ParseAspectRatio(Settings().aspect_ratio.Get());
+  WindowSize shape;
+  if (aspect == AspectRatio::kAuto) {
+    const MonitorInfo display = MonitorForSetting(std::atoi(PlayerSettingText("monitor").c_str()));
+    shape = AutoAspectShape(fullscreen.value_or(PlayerSettingText(kFullscreenKey) == "true"),
+                            {display.width, display.height},
+                            {std::atoi(PlayerSettingText("window_width").c_str()),
+                             std::atoi(PlayerSettingText("window_height").c_str())});
+  }
+  g_active_canvas_width.store(CanvasWidth(aspect, shape), std::memory_order_relaxed);
+  g_active_original_picture.store(IsOriginalPicture(aspect, shape), std::memory_order_relaxed);
+  const UiFit fit = ActiveUiFit();
+  REXLOG_INFO("Display: render aspect {:.4f} ({}x{} canvas); HUD frame {}x{} and XUI frame {}x{} fitted to 16:9 by "
+              "x{:.4f} y{:.4f}{}",
+              double(ActiveCanvasWidth()) / kCanvasHeight, ActiveCanvasWidth(), kCanvasHeight, int(kUiFrameWidth),
+              int(kUiFrameHeight), int(kUiFrameWidth), int(kUiFrameHeight), fit.x, fit.y,
+              fit.Active() ? "" : " (none)");
+  const std::optional<WindowSize> picture = PinnedVideoMode(aspect, shape);
   if (!picture) {
     return;
   }
-  rex::cvar::SetFlagByName("video_mode_width", std::to_string(picture->width));
-  rex::cvar::SetFlagByName("video_mode_height", std::to_string(picture->height));
-  rex::cvar::SetFlagByName("window_width", "0");
-  rex::cvar::SetFlagByName("window_height", "0");
-  REXLOG_INFO("Aspect ratio: {} ({}x{})", InfoFor(aspect).key, picture->width, picture->height);
+  SetSettingText("video_mode_width", std::to_string(picture->width), layer);
+  SetSettingText("video_mode_height", std::to_string(picture->height), layer);
+  if (aspect == AspectRatio::kAuto) {
+    REXLOG_INFO("Aspect ratio: auto, {}x{} display shape ({}x{})", shape.width, shape.height, picture->width,
+                picture->height);
+  } else {
+    REXLOG_INFO("Aspect ratio: {} ({}x{})", InfoFor(aspect).key, picture->width, picture->height);
+  }
 }
 
-void ApplyInternalRenderPath() {
-#if defined(_WIN32)
+void ApplyResolutionScale(rex::SettingLayer layer) {
+  const std::string scale = std::to_string(std::max(1, int(Settings().resolution_scale.Get())));
+  if (SetSettingText("gpu.resolution_scale_x", scale, layer) && SetSettingText("gpu.resolution_scale_y", scale, layer)) {
+    REXLOG_INFO("Render resolution: draw resolution scale {}x{} (gpu.resolution_scale_x/_y)", scale, scale);
+  }
+}
+
+void ApplyInternalRenderPath(rex::SettingLayer layer) {
+  const int scale = std::atoi(SettingText("internal_render_scale").c_str());
+  const bool single_sample = SingleSampleSurfacesFor(ParseMultisampling(Settings().msaa_mode.Get()));
+  if (UsesVulkan()) {
+    const std::optional<std::string_view> path =
+        RequiredVulkanRenderTargetPath(scale, SettingText("render_target_path_vulkan"), single_sample);
+    if (path && SetSettingText("render_target_path_vulkan", *path, layer)) {
+      REXLOG_INFO("Host render targets: Vulkan fbo path (internal render {}%, multisampling off: {})", scale,
+                  single_sample);
+    }
+    return;
+  }
   const std::optional<std::string_view> path =
-      RequiredRenderTargetPath(std::atoi(rex::cvar::GetFlagByName("internal_render_scale").c_str()),
-                               rex::cvar::GetFlagByName("render_target_path_d3d12"));
-  if (path && rex::cvar::SetFlagByName("render_target_path_d3d12", *path)) {
-    REXLOG_INFO("Internal render resolution: using D3D12 host render targets");
+      RequiredRenderTargetPath(scale, SettingText("render_target_path_d3d12"), single_sample);
+  if (path && SetSettingText("render_target_path_d3d12", *path, layer)) {
+    REXLOG_INFO("Host render targets: D3D12 rtv path (internal render {}%, multisampling off: {})", scale,
+                single_sample);
+  }
+}
+
+void ApplyGraphicsAdapter(rex::SettingLayer layer) {
+  const std::string setting = Settings().graphics_adapter.Get();
+#if !defined(_WIN32)
+  if (!ParseGraphicsAdapter(setting)) {
+    for (const char* name : {"DRI_PRIME", "MESA_VK_DEVICE_SELECT", "VK_LOADER_DEVICE_SELECT",
+                             "__NV_PRIME_RENDER_OFFLOAD"}) {
+      const char* value = std::getenv(name);
+      if (value && *value) {
+        REXLOG_INFO("Graphics card: deferring to environment selection ({})", name);
+        return;
+      }
+    }
   }
 #endif
-}
-
-void ApplyGraphicsAdapter() {
-#if defined(_WIN32)
-  const std::string setting = REXCVAR_GET(crackdown_graphics_adapter);
   const std::vector<GraphicsAdapter> adapters = ListGraphicsAdapters();
   const std::optional<int> index = ResolveGraphicsAdapter(setting, adapters);
   if (!index) {
+#if defined(_WIN32)
     REXLOG_WARN("No usable Direct3D 12 graphics card found");
+#else
+    REXLOG_WARN("No usable Vulkan graphics card found");
+#endif
     return;
   }
   const auto chosen = std::find_if(adapters.begin(), adapters.end(),
                                    [&](const GraphicsAdapter& adapter) { return adapter.index == *index; });
   if (ParseGraphicsAdapter(setting) && ParseGraphicsAdapter(setting) != index) {
-    REXLOG_WARN("Graphics card {} is not available, using {} (adapter {})", setting, chosen->name, *index);
+    REXLOG_WARN("Configured graphics card {} is unavailable; using fallback {} (adapter {})", setting, chosen->name,
+                *index);
   } else {
     REXLOG_INFO("Graphics card: {} (adapter {})", chosen->name, *index);
   }
-  rex::cvar::SetFlagByName("d3d12_adapter", std::to_string(*index));
-  rex::cvar::SetFlagByName("crackdown_graphics_adapter", std::to_string(*index));
+#if defined(_WIN32)
+  SetSettingText("d3d12_adapter", std::to_string(*index), layer);
+#else
+  SetSettingText("vulkan_device", std::to_string(*index), layer);
 #endif
 }
 
 void GameSettings::MarkWindowCreated() {
   window_created_.clear();
   for (const std::string& key : kWindowKeys) {
-    window_created_[key] = rex::cvar::GetFlagByName(key);
+    window_created_[key] = PlayerSettingText(key);
   }
 }
 

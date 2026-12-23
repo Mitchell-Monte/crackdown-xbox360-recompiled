@@ -15,21 +15,19 @@
 
 #include <toml++/toml.hpp>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/entry.h>
-#include <rex/filesystem/vfs.h>
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
+#include <rex/filesystem/file_system.h>
+#include <rex/hid/input_system.h>
+#include <rex/logging/log_category.h>
+#include <rex/platform/file.h>
 
 #include "button_glyph_plan.h"
 #include "font_atlas.h"
 #include "font_rerender.h"
+#include "game_files.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "native_ui_resolution.h"
+#include "setting_access.h"
 #include "sha256.h"
 
 namespace {
@@ -39,8 +37,7 @@ using crackdown::guest::Load32;
 using crackdown::guest::Plausible;
 
 // Bumped when the generated font changes for the same inputs, so caches rebuild.
-constexpr std::string_view kGeneratorVersion = "button-glyphs-3";
-constexpr uint32_t kAtlasScale = 2;
+constexpr std::string_view kGeneratorVersion = "button-glyphs-4";
 constexpr uint32_t kSlotGap = 4;
 constexpr std::string_view kMountPath = "\\Device\\CrackdownGlyphs";
 constexpr std::string_view kGamePartition = "\\Device\\Harddisk0\\Partition1";
@@ -66,6 +63,7 @@ struct OverlayState {
   bool active = false;
   uint32_t glyph_count = 0;
   std::vector<ButtonSlot> buttons;
+  rex::hid::IInputSystem* input = nullptr;
 };
 
 OverlayState g_state;
@@ -138,11 +136,11 @@ std::optional<GlyphSheet> LoadSheet(const std::vector<uint8_t>& manifest_bytes, 
 }
 
 std::string BindValue(const char* cvar) {
-  return rex::cvar::GetFlagByName(cvar);
+  return crackdown::SettingText(cvar);
 }
 
 bool MouseLook() {
-  return rex::cvar::GetFlagByName("mnk_mouse") == "true";
+  return crackdown::SettingText("mnk_mouse") == "true";
 }
 
 std::string HexDigest(const crackdown::Sha256Digest& digest) {
@@ -235,22 +233,28 @@ bool MirrorLanguageFolder(const std::filesystem::path& source, const std::filesy
 // Builds the font into folder; the button slots on success.
 std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc, const std::vector<uint8_t>& dds,
                                                  const GlyphSheet& sheet, const std::vector<uint8_t>& text_font,
-                                                 uint32_t& glyph_count, const std::filesystem::path& folder) {
+                                                 uint32_t atlas_scale, uint32_t& glyph_count,
+                                                 const std::filesystem::path& folder) {
   auto metrics = fa::ParseAbc(abc);
   auto atlas = fa::ReadDds(dds);
   if (!metrics || !atlas || !fa::GlyphRectsFit(*metrics, atlas->width, atlas->height)) {
     REXLOG_WARN("Button glyphs: the game's font could not be read");
     return std::nullopt;
   }
-  fa::Image image = fa::Upscale(*atlas, kAtlasScale);
-  if (image.width == 0 || !fa::ScaleGlyphRects(*metrics, kAtlasScale)) {
+  if (const std::string conflict = fa::ButtonGlyphConflict(*metrics); !conflict.empty()) {
+    REXLOG_WARN("Button glyphs: original glyphs kept for this language ({})", conflict);
+    return std::nullopt;
+  }
+  fa::Image image = fa::Upscale(*atlas, atlas_scale);
+  if (image.width == 0 || !fa::ScaleGlyphRects(*metrics, atlas_scale)) {
     return std::nullopt;
   }
   glyph_count = uint32_t(metrics->glyphs.size());
   // Latin text is redrawn from the vector font at the new size; other atlases keep the interpolated pixels.
   if (atlas->width == fa::kLatinAtlasWidth && atlas->height == fa::kLatinAtlasHeight && !text_font.empty()) {
-    const uint32_t drawn = fa::RerenderTextGlyphs(image, *metrics, kAtlasScale, text_font);
-    REXLOG_INFO("Button glyphs: redrew {} text glyphs from the system font", drawn);
+    const uint32_t drawn = fa::RerenderTextGlyphs(image, *metrics, atlas_scale, text_font);
+    REXLOG_INFO("Button glyphs: redrew {} text glyphs from the vector font at {} px per em", drawn,
+                uint32_t(fa::kAtlasEmPixels) * atlas_scale);
   }
 
   std::vector<ButtonSlot> buttons(crackdown::kButtonGlyphCount);
@@ -304,26 +308,34 @@ std::optional<std::vector<ButtonSlot>> BuildFont(const std::vector<uint8_t>& abc
 
 }  // namespace
 
-void crackdown::InstallGlyphOverlay(rex::filesystem::VirtualFileSystem* file_system,
-                                    const std::filesystem::path& game_root,
-                                    const std::filesystem::path& user_data_root, std::string_view language_key) {
-  const std::filesystem::path source = game_root / "Local" / std::string(language_key);
-  const std::filesystem::path sheet_folder = rex::filesystem::GetExecutableFolder() / "glyphs";
-  const auto abc = ReadFile(source / kFontFiles[0]);
-  const auto dds = ReadFile(source / kFontFiles[1]);
+bool crackdown::InstallGlyphOverlay(rex::filesystem::IFileSystem& file_system, rex::hid::IInputSystem* input,
+                                    const GlyphLanguageFolder& language, const std::filesystem::path& user_data_root) {
+  const std::string_view language_key = language.cache_name;
+  const auto abc_path = crackdown::FindGameFile(language.source, kFontFiles[0]);
+  const auto dds_path = crackdown::FindGameFile(language.source, kFontFiles[1]);
+  const std::filesystem::path& source = language.source;
+  const std::filesystem::path sheet_folder = rex::platform::GetExecutableFolder() / "glyphs";
+  const auto abc = abc_path ? ReadFile(*abc_path) : std::nullopt;
+  const auto dds = dds_path ? ReadFile(*dds_path) : std::nullopt;
   const auto manifest = ReadFile(sheet_folder / "button_glyphs.toml");
   const auto sheet_dds = ReadFile(sheet_folder / "button_glyphs.dds");
-  const auto font_path = fa::FindArialCompatibleFont();
+  const auto font_path = crackdown::SettingBool("crackdown_sharp_hud_text")
+                             ? fa::FindArialCompatibleFont(rex::platform::GetExecutableFolder() / "fonts")
+                             : std::nullopt;
   const std::vector<uint8_t> text_font = font_path ? ReadFile(*font_path).value_or(std::vector<uint8_t>{})
                                                    : std::vector<uint8_t>{};
   if (!abc || !dds || !manifest || !sheet_dds) {
     REXLOG_WARN("Button glyphs: original glyphs kept (font or glyph sheet missing)");
-    return;
+    return false;
   }
 
   // The cache is valid for these exact inputs, binds and mouse mode included.
+  const int render_height = crackdown::NativeUiRenderHeight(crackdown::SettingInt("resolution_scale", 1),
+                                                             crackdown::SettingInt("internal_render_scale", 100));
+  const uint32_t atlas_scale = crackdown::NativeUiAtlasScale(render_height);
   crackdown::Sha256 hash;
   hash.Update(kGeneratorVersion.data(), kGeneratorVersion.size());
+  hash.Update(&atlas_scale, sizeof(atlas_scale));
   for (const auto* bytes : {&*abc, &*dds, &*manifest, &*sheet_dds, &text_font}) {
     hash.Update(bytes->data(), bytes->size());
   }
@@ -336,54 +348,92 @@ void crackdown::InstallGlyphOverlay(rex::filesystem::VirtualFileSystem* file_sys
     hash.Update(value.data(), value.size() + 1);
   }
   const std::string stamp = HexDigest(hash.Finish());
+  auto header_word = [&](size_t offset) {
+    return dds->size() >= offset + 4 ? uint32_t((*dds)[offset]) | uint32_t((*dds)[offset + 1]) << 8 |
+                                           uint32_t((*dds)[offset + 2]) << 16 | uint32_t((*dds)[offset + 3]) << 24
+                                     : 0u;
+  };
 
   const std::filesystem::path cache_root = user_data_root / std::string(kTitleFolder) / "glyphs";
-  const std::filesystem::path folder = cache_root / std::string(language_key);
+  const std::filesystem::path language_root = cache_root / std::string(language_key);
+  const std::filesystem::path folder = language_root / language.guest_folder;
   std::optional<std::vector<ButtonSlot>> buttons;
   uint32_t glyph_count = 0;
   if (const auto cached = ReadFile(folder / "stamp"); cached && std::string(cached->begin(), cached->end()) == stamp) {
     buttons = ReadRects(folder / "rects.txt");
-    if (const auto cached_abc = buttons ? ReadFile(folder / kFontFiles[0]) : std::nullopt) {
-      const auto metrics = fa::ParseAbc(*cached_abc);
-      glyph_count = metrics ? uint32_t(metrics->glyphs.size()) : 0;
+    const auto cached_abc = buttons ? ReadFile(folder / kFontFiles[0]) : std::nullopt;
+    const auto cached_dds = cached_abc ? ReadFile(folder / kFontFiles[1]) : std::nullopt;
+    if (cached_dds &&
+        fa::InstalledFontIssue(*cached_abc, *cached_dds, header_word(16), header_word(12), atlas_scale).empty()) {
+      glyph_count = uint32_t(fa::ParseAbc(*cached_abc)->glyphs.size());
     }
   }
   if (!buttons || !glyph_count) {
     const auto sheet = LoadSheet(*manifest, *sheet_dds);
-    buttons = sheet ? BuildFont(*abc, *dds, *sheet, text_font, glyph_count, folder) : std::nullopt;
+    buttons = sheet ? BuildFont(*abc, *dds, *sheet, text_font, atlas_scale, glyph_count, folder) : std::nullopt;
     const std::string rects = buttons ? WriteRects(*buttons) : std::string();
     if (!buttons || !WriteFile(folder / "rects.txt", std::vector<uint8_t>(rects.begin(), rects.end())) ||
         !WriteFile(folder / "stamp", std::vector<uint8_t>(stamp.begin(), stamp.end()))) {
       REXLOG_WARN("Button glyphs: original glyphs kept (the new font could not be built)");
-      return;
+      return false;
     }
     REXLOG_INFO("Button glyphs: built the {} font in {}", language_key, folder.string());
   }
+  {
+    const uint32_t width = header_word(16) * atlas_scale;
+    const uint32_t height = header_word(12) * atlas_scale;
+    REXLOG_INFO("NATIVE_UI_HD font atlas: {} source {}x{}, installed {}x{} at {}x ({} KiB BC3 with mips), logical canvas "
+                "1280x720, UI render height {}",
+                language_key, header_word(16), header_word(12), width, height, atlas_scale,
+                crackdown::Bc3ChainBytes(width, height) / 1024, render_height);
+  }
 
-  auto device = std::make_unique<rex::filesystem::HostPathDevice>(kMountPath, cache_root, /*read_only=*/true);
-  if (!device->Initialize() || !file_system->RegisterDevice(std::move(device))) {
-    REXLOG_WARN("Button glyphs: could not mount {}", cache_root.string());
-    return;
+  rex::filesystem::MountEntry mount;
+  mount.path = std::string(kMountPath);
+  mount.type = rex::filesystem::ProviderType::kHostDirectory;
+  mount.source = language_root;
+  mount.flags = rex::filesystem::MountFlags::kNone;
+  if (auto mounted = file_system.Mount(mount); !mounted) {
+    REXLOG_WARN("Button glyphs: could not mount {}: {}", language_root.string(), mounted.error().GetDescription());
+    return false;
   }
-  // The VFS only follows links while resolving a file's folder (OpenFile resolves the parent, then looks the name up
-  // in it), so the whole language folder is redirected; the overlay folder holds the rest of it as copies.
-  if (!MirrorLanguageFolder(source, folder)) {
-    REXLOG_WARN("Button glyphs: original glyphs kept (cannot copy the language folder into {})", folder.string());
-    return;
+  if (language.files_only) {
+    for (const std::string_view font_file : kFontFiles) {
+      const std::string name(font_file);
+      if (auto linked = file_system.Link(std::string(kGamePartition) + "\\Local\\" + language.guest_folder + "\\" + name,
+                                         std::string(kMountPath) + "\\" + language.guest_folder + "\\" + name);
+          !linked) {
+        REXLOG_WARN("Button glyphs: could not link {}: {}", name, linked.error().GetDescription());
+        return false;
+      }
+    }
+  } else {
+    // The VFS follows a link while it resolves a file's folder, so the whole language folder is redirected and the
+    // overlay folder holds the rest of it as copies.
+    if (!MirrorLanguageFolder(source, folder)) {
+      REXLOG_WARN("Button glyphs: original glyphs kept (cannot copy the language folder into {})", folder.string());
+      return false;
+    }
+    if (auto linked = file_system.Link(std::string(kGamePartition) + "\\Local\\" + language.guest_folder,
+                                       std::string(kMountPath) + "\\" + language.guest_folder);
+        !linked) {
+      REXLOG_WARN("Button glyphs: could not link the language folder: {}", linked.error().GetDescription());
+      return false;
+    }
   }
-  file_system->RegisterSymbolicLink(std::string(kGamePartition) + "\\Local\\" + std::string(language_key),
-                                    std::string(kMountPath) + "\\" + std::string(language_key));
   // The game opens game:\Local\<lang>\crackdown_font.dds; say where the VFS sends it.
-  const std::string probe = "game:\\Local\\" + std::string(language_key) + "\\crackdown_font.dds";
-  if (rex::filesystem::Entry* entry = file_system->ResolvePath(probe)) {
-    REXLOG_INFO("Button glyphs: {} resolves to {}", probe, entry->absolute_path());
+  const std::string probe = "game:\\Local\\" + language.guest_folder + "\\crackdown_font.dds";
+  if (file_system.Stat(probe)) {
+    REXLOG_INFO("Button glyphs: {} resolves", probe);
   } else {
     REXLOG_WARN("Button glyphs: {} does not resolve", probe);
   }
   g_state.active = true;
+  g_state.input = input;
   g_state.glyph_count = glyph_count;
   g_state.buttons = std::move(*buttons);
   REXLOG_INFO("Button glyphs: modern glyphs for {}", language_key);
+  return true;
 }
 
 void crackdown::UpdateButtonGlyphs(uint8_t* base) {
@@ -440,11 +490,9 @@ void crackdown::UpdateButtonGlyphs(uint8_t* base) {
 
   // The device the player used last: keyboard and mouse report full-range capabilities the pads never do.
   bool keyboard = false;
-  auto* runtime = rex::system::kernel_state() ? rex::system::kernel_state()->emulator() : nullptr;
-  if (auto* input = runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr) {
-    rex::input::X_INPUT_CAPABILITIES caps = {};
-    if (input->GetCapabilities(0, 0, &caps) == 0) {
-      keyboard = uint16_t(caps.gamepad.buttons) == 0xFFFF && int16_t(caps.gamepad.thumb_lx) == 0x7FFF;
+  if (g_state.input) {
+    if (const auto caps = g_state.input->GetCapabilities(0)) {
+      keyboard = caps->supported.buttons == 0xFFFF && caps->supported.thumb_lx == 0x7FFF;
     }
   }
   // The font is reloaded (same object, new records) when the title reloads its resources.

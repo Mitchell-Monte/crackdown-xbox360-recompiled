@@ -18,14 +18,13 @@
 #include <mutex>
 #include <string>
 
-#include <fmt/format.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
+#include <format>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "settings.h"
 
 namespace crackdown {
 namespace {
@@ -62,7 +61,7 @@ void DumpChecksumItems() {
   // the moment of the error are what to compare: an item whose total differs between the copies is the one that
   // diverged.
   {
-    uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+    uint8_t* base = crackdown::guest::Membase();
     const uint32_t timing = guest::Load32(base, Layout().timing_object);
     const uint32_t tick = guest::Plausible(timing) ? guest::Load32(base, timing + 16) : 0;
     const uint32_t begin = guest::Load32(base, kChecker + 16);
@@ -75,7 +74,7 @@ void DumpChecksumItems() {
       if (!guest::Plausible(item)) {
         continue;
       }
-      line += fmt::format(" {}:{:08X}={:016X}", guest::Load32(base, item + 40), guest::Load32(base, item),
+      line += std::format(" {}:{:08X}={:016X}", guest::Load32(base, item + 40), guest::Load32(base, item),
                           LoadBE64(base, item + 56));
       if (line.size() > 3000) {
         REXLOG_WARN("[CHECKSUM] live tick {} total {:016X} items {}-{}:{}", tick, LoadBE64(base, kChecker + 56), from,
@@ -97,7 +96,7 @@ void DumpChecksumItems() {
     int from = 0;
     for (int k = 0; k < r.count; ++k) {
       const Item& it = r.items[size_t(k)];
-      line += fmt::format(" {}:{:08X}={:016X}", it.id, it.vtable, it.value);
+      line += std::format(" {}:{:08X}={:016X}", it.id, it.vtable, it.value);
       if (line.size() > 3000) {
         REXLOG_WARN("[CHECKSUM] tick {} total {:016X} items {}-{}:{}", r.tick, r.total, from, k, line);
         line.clear();
@@ -113,7 +112,7 @@ void DumpChecksumItems() {
 
 void crackdown_sync_item_record(PPCRegister&) {
   using namespace crackdown;
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   if (guest::Load32(base, Layout().coop_session) == 0) {
     return;
   }
@@ -146,9 +145,6 @@ void crackdown_sync_item_record(PPCRegister&) {
 // then P2 x,y,z, each loaded as a float into f13 and added with `fadd f0,f13,f0`. Hooks before those six adds record
 // the exact values per tick; on error 8 the last 64 ticks are dumped, so the first tick and axis that differ between
 // the copies can be read off.
-REXCVAR_DECLARE(int32_t, crackdown_crowd_cap_debug);
-REXCVAR_DEFINE_BOOL(crackdown_coop_diag, false, "Crackdown",
-                    "Testing: co-op desync diagnostics (state rings dumped on error 8, [CAMH] and [STALLMOVE] lines)");
 
 namespace crackdown {
 void CrowdTickHash(uint32_t tick);  // crowd_capacity.cpp
@@ -167,13 +163,13 @@ std::array<std::atomic<float>, 6> g_latest{};
 std::atomic<uint32_t> g_latest_mask{0};
 
 void RecordPosition(int axis, PPCRegister& value) {
-  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint8_t* base = crackdown::guest::Membase();
   const uint32_t timing = guest::Load32(base, Layout().timing_object);
   const uint32_t tick = guest::Plausible(timing) ? guest::Load32(base, timing + 16) : 0;
   if (axis == 0) {
     RecordStateRing(base, tick);
   }
-  if (axis == 0 && (REXCVAR_GET(crackdown_crowd_cap_debug) & 4)) {
+  if (axis == 0 && (crackdown::Settings().crowd_cap_debug.Get() & 4)) {
     CrowdTickHash(tick);
   }
   const float f = float(value.f64);
@@ -205,7 +201,7 @@ void DumpPositionSums() {
     if (r.tick == 0) {
       continue;
     }
-    line += fmt::format(" {}:{:08X},{:08X},{:08X}|{:08X},{:08X},{:08X}", r.tick, r.bits[0], r.bits[1], r.bits[2],
+    line += std::format(" {}:{:08X},{:08X},{:08X}|{:08X},{:08X},{:08X}", r.tick, r.bits[0], r.bits[1], r.bits[2],
                         r.bits[3], r.bits[4], r.bits[5]);
     if (line.size() > 2500) {
       REXLOG_WARN("[POSSUM]{}", line);
@@ -264,7 +260,7 @@ void CopyGuest(uint8_t* base, uint32_t addr, uint8_t* out, uint32_t size) {
 }  // namespace
 
 void RecordStateRing(uint8_t* base, uint32_t tick) {
-  if (!REXCVAR_GET(crackdown_coop_diag)) return;
+  if (!crackdown::Settings().coop_diag.Get()) return;
   const uint32_t players = guest::Load32(base, kPlayers);
   if (!guest::Plausible(players)) return;
   std::lock_guard lock(g_state_mutex);
@@ -318,7 +314,7 @@ void RecordStateRing(uint8_t* base, uint32_t tick) {
 void DumpStateRing(uint32_t tick) {
   std::lock_guard lock(g_state_mutex);
   if (!g_state) return;
-  const std::string path = fmt::format("logs/statedump_{}.bin", tick);
+  const std::string path = std::format("logs/statedump_{}.bin", tick);
   FILE* f = std::fopen(path.c_str(), "wb");
   if (!f) return;
   int n = 0;
@@ -334,7 +330,7 @@ void DumpStateRing(uint32_t tick) {
   REXLOG_WARN("[STATEDUMP] {} steps of both players' state written to {}", n, path);
   // Long ring file: per record (oldest first) u32 tick, then P1 then P2: kFaceWords (13) and 32 input words each.
   if (g_face) {
-    const std::string face_path = fmt::format("logs/facering_{}.bin", tick);
+    const std::string face_path = std::format("logs/facering_{}.bin", tick);
     if (FILE* ff = std::fopen(face_path.c_str(), "wb")) {
       for (int i = 1; i <= kFaceTicks; ++i) {
         const FaceRecord& r = (*g_face)[size_t((g_face_slot + i) % kFaceTicks)];
@@ -368,7 +364,7 @@ uint64_t g_hitches = 0;  // frames longer than 40 ms (co-op runs 33.3 ms frames)
 }  // namespace
 
 void StallFrameCheck(uint8_t* base) {
-  if (!REXCVAR_GET(crackdown_coop_diag)) return;
+  if (!crackdown::Settings().coop_diag.Get()) return;
   if (guest::Load32(base, Layout().coop_session) == 0) return;
   const uint32_t timing = guest::Load32(base, Layout().timing_object);
   const uint32_t players = guest::Load32(base, kPlayers);

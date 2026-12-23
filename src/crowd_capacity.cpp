@@ -32,31 +32,24 @@
 #include <limits>
 #include <unordered_set>
 #include <vector>
-#include <chrono>
 #include <cstdint>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <functional>
-#include <mutex>
-#include <vector>
 
 #include <string>
 
-#include <fmt/format.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <format>
+#include <rex/kernel/heap.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "cheat_hooks.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "settings.h"
 
-REXCVAR_DEFINE_INT32(crackdown_crowd_cap, 1500, "Crackdown",
-                     "Pedestrian pool size: 1500 (original) to 6000. Both co-op copies must match.");
 
 namespace crackdown {
 bool CoopPlayerPosition(int player, float out[3]);  // checksum_diag.cpp
@@ -106,7 +99,7 @@ std::atomic<int64_t> g_next_check_ms{0};
 std::atomic<uint32_t> g_peak{0};
 std::atomic<bool> g_stale_reported{false};
 
-uint8_t* Base() { return rex::system::kernel_state()->memory()->virtual_membase(); }
+uint8_t* Base() { return crackdown::guest::Membase(); }
 
 // The retail co-op checksum (sub_8234EE60) finds the players as load(load(load(0x82E79C44) + 1048/1052) + 484).
 constexpr uint32_t kPlayersRoot = 0x82E79C44;
@@ -147,12 +140,12 @@ int64_t NowMs() {
 uint32_t Place(uint32_t block, uint32_t offset, uint32_t original) { return block + offset + (original & 0x7F); }
 
 void Setup() {
-  const uint32_t cap = uint32_t(std::clamp(REXCVAR_GET(crackdown_crowd_cap), int32_t(kOriginalCap), int32_t(kMaxCap)));
+  const uint32_t cap = uint32_t(std::clamp(crackdown::Settings().crowd_cap.Get(), int32_t(kOriginalCap), int32_t(kMaxCap)));
   if (cap == kOriginalCap) {
     REXLOG_INFO("[CROWDCAP] pedestrian pool: original 1500");
     return;
   }
-  auto* memory = rex::system::kernel_state()->memory();
+  auto* memory = (&REX_RUNTIME()->GetGuestHeap());
   // A normal heap allocation. (A fixed address is not safe: BaseHeap::AllocFixed with reserve|commit does not check
   // that the range is free, and at 0x6F000000 it silently overlapped the game's own top-down allocations.) Both co-op
   // copies make this allocation at the same point of the same load, so they normally get the same address; the
@@ -324,7 +317,7 @@ void CrowdTickHash(uint32_t tick) {
   // Test-only: per-member hashes of chunk 1 around the recurring first divergence (tick ~1389).
   if (tick >= 1360 && tick <= 1400) {
     // Test-only: raw dump of every member record + table each tick around the recurring first divergence.
-    if (FILE* f = std::fopen(fmt::format("logs/mdump_{}.bin", tick).c_str(), "wb")) {
+    if (FILE* f = std::fopen(std::format("logs/mdump_{}.bin", tick).c_str(), "wb")) {
       std::fwrite(base + members, 1, size_t(cap) * kMemberSize, f);
       std::fwrite(base + table, 1, size_t(cap) * 4, f);
       std::fwrite(base + 0x8307A920, 1, 0x4000, f);
@@ -339,8 +332,8 @@ void CrowdTickHash(uint32_t tick) {
       hf = Fnv(hf, m, kMemberSize);
       hp = Fnv(hp, m + 112, 12);
     }
-    full += fmt::format(" {:08X}", uint32_t(hf ^ (hf >> 32)));
-    pos += fmt::format(" {:08X}", uint32_t(hp ^ (hp >> 32)));
+    full += std::format(" {:08X}", uint32_t(hf ^ (hf >> 32)));
+    pos += std::format(" {:08X}", uint32_t(hp ^ (hp >> 32)));
   }
   // Crowd camera (culling block 0x8307A920: +8416 camera point) set by sub_8236EF20 from sub_8237A5D0 (mode at
   // M+613432: 1 = one player, 2 = both), and the 200 detailed-member slots (pointers M+1141504, count M+1142304).
@@ -363,7 +356,7 @@ void CrowdTickHash(uint32_t tick) {
   // Every 1500 ticks: write the raw records (members, then table) to logs/crowddump_<tick>.bin so both copies'
   // records can be diffed field by field.
   if (tick % 1500 == 0) {
-    const std::string path = fmt::format("logs/crowddump_{}.bin", tick);
+    const std::string path = std::format("logs/crowddump_{}.bin", tick);
     if (FILE* f = std::fopen(path.c_str(), "wb")) {
       std::fwrite(base + members, 1, size_t(cap) * kMemberSize, f);
       std::fwrite(base + table, 1, size_t(cap) * 4, f);
@@ -394,12 +387,12 @@ void crackdown_crowd_last_member(PPCRegister& r) {
 
 void crackdown_crowd_cap_cmpw(PPCCRRegister& cr, PPCRegister& r, PPCXERRegister& xer) {
   if (!Active()) return;
-  cr.compare<int32_t>(r.s32, int32_t(g_block.cap), xer);
+  cr.Compare<int32_t>(r.s32, int32_t(g_block.cap), xer);
 }
 
 void crackdown_crowd_cap_cmplw(PPCCRRegister& cr, PPCRegister& r, PPCXERRegister& xer) {
   if (!Active()) return;
-  cr.compare<uint32_t>(r.u32, g_block.cap, xer);
+  cr.Compare<uint32_t>(r.u32, g_block.cap, xer);
 }
 
 void crackdown_crowd_cap_count(PPCRegister& r) {
@@ -424,10 +417,9 @@ void crackdown_crowd_cap_bytes352(PPCRegister& r) {
 
 // Debug switches (crackdown_crowd_cap_debug bits): 1 = leave the crowd controllers' 1500 population setting alone,
 // 2 = validate the active members every frame and log the first bad one.
-REXCVAR_DEFINE_INT32(crackdown_crowd_cap_debug, 0, "Crackdown", "Crowd cap debug bits (testing only)");
 
 void crackdown_crowd_controller_cap(PPCRegister& r) {
-  if (!Active() || (REXCVAR_GET(crackdown_crowd_cap_debug) & 1)) return;
+  if (!Active() || (crackdown::Settings().crowd_cap_debug.Get() & 1)) return;
   r.u64 = g_block.cap;
 }
 
@@ -443,22 +435,10 @@ void crackdown_crowd_controller_cap(PPCRegister& r) {
 // Fix, while a co-op session is live: both decisions measure from the nearer of the two players instead (the same
 // on both copies). Also the stock steal starts its "farthest" index from uninitialised stack (lwz r7,-32(r1)); it
 // is set to 0 so a slot is always stolen deterministically and in range.
-REXCVAR_DEFINE_INT32(crackdown_crowd_box_side, 40, "Crackdown", "Co-op crowd box: half width (m)").range(5, 200);
-REXCVAR_DEFINE_INT32(crackdown_crowd_box_up, 40, "Crackdown", "Co-op crowd box: half height (m)").range(5, 200);
-REXCVAR_DEFINE_INT32(crackdown_crowd_box_behind, 15, "Crackdown", "Co-op crowd box: metres behind the player").range(0, 200);
-REXCVAR_DEFINE_INT32(crackdown_crowd_box_ahead, 60, "Crackdown", "Co-op crowd box: metres ahead of the player").range(5, 400);
-REXCVAR_DEFINE_INT32(crackdown_crowd_cam_sx, 80, "Crackdown", "Co-op synced crowd camera: horizontal scale x100 (game uses 144; smaller = wider)").range(20, 300);
-REXCVAR_DEFINE_INT32(crackdown_crowd_cam_sy, 80, "Crackdown", "Co-op synced crowd camera: vertical scale x100 (game uses 256; smaller = taller)").range(20, 400);
-REXCVAR_DEFINE_BOOL(crackdown_crowd_box_restore, true, "Crackdown", "Co-op: crowd job (detail selection) uses the synced camera; draw stages get the real one");
-REXCVAR_DEFINE_BOOL(crackdown_crowd_coop_box, false, "Crackdown",
-                    "Co-op: replace the crowd's camera boxes with one built from synced data (experimental; visible "
-                    "pedestrian-shadow artefacts on the horizon)");
-REXCVAR_DEFINE_BOOL(crackdown_crowd_coop_sync, true, "Crackdown",
-                    "Co-op: crowd detail ranked from the players, not each copy's camera (keeps the crowd in sync)");
 
 namespace {
 bool CoopSync() {
-  return REXCVAR_GET(crackdown_crowd_coop_sync) && guest::Load32(Base(), Layout().coop_session) != 0;
+  return crackdown::Settings().crowd_coop_sync.Get() && guest::Load32(Base(), Layout().coop_session) != 0;
 }
 
 // Guest vectors sit byte-reversed in the host register: x = f32[3], y = f32[2], z = f32[1].
@@ -477,13 +457,11 @@ void SetNearestPlayer(PPCVRegister& point, const PPCVRegister& from) {
 }
 }  // namespace
 
-REXCVAR_DEFINE_BOOL(crackdown_coop_godmode, false, "Crackdown",
-                    "Testing: in co-op neither player takes damage (must be set on both copies)");
 
 namespace crackdown {
 // Both co-op players (the two characters the crowd tracks) on both copies.
 bool CoopGodmode(uint8_t* base, uint32_t character) {
-  if (!REXCVAR_GET(crackdown_coop_godmode) || character == 0 || guest::Load32(base, Layout().coop_session) == 0) {
+  if (!crackdown::Settings().coop_godmode.Get() || character == 0 || guest::Load32(base, Layout().coop_session) == 0) {
     return false;
   }
   const uint32_t p1 = PlayerCharacter(base, 0), p2 = PlayerCharacter(base, 1);
@@ -545,8 +523,6 @@ void crackdown_crowd_steal_index(PPCRegister& r7) {
 // "take a slot" step is done here instead, from a bigger pool in the guest heap; the steal (same rule as the stock one)
 // only runs once that pool is out too. The member keeps a plain pointer to its record, so nothing else changes.
 // Both co-op copies must use the same value.
-REXCVAR_DEFINE_INT32(crackdown_crowd_slots, 400, "Crackdown",
-                     "Crowd: detailed pedestrian slots (game: 200; must match on both co-op copies)").range(200, 1000);
 
 namespace {
 constexpr uint32_t kSlotCount = kManager + 0x116E20;
@@ -567,12 +543,12 @@ std::once_flag g_slots_once;
 SlotPool g_slots;
 
 void SetupSlots() {
-  const uint32_t n = uint32_t(std::clamp(REXCVAR_GET(crackdown_crowd_slots), 200, 1000));
+  const uint32_t n = uint32_t(std::clamp(crackdown::Settings().crowd_slots.Get(), 200, 1000));
   if (n == kOriginalSlots) {
     REXLOG_INFO("[CROWDSLOTS] detailed slots: original 200");
     return;
   }
-  auto* memory = rex::system::kernel_state()->memory();
+  auto* memory = (&REX_RUNTIME()->GetGuestHeap());
   const uint32_t bytes = 0x1000 + n * 4 + 0x100 + n * kSlotSize;
   const uint32_t block = memory->SystemHeapAlloc(bytes, 0x10000);  // zeroed
   if (block == 0) {
@@ -664,11 +640,6 @@ bool crackdown_crowd_slot_take(PPCRegister& r11, PPCRegister& r30) {
 // pedestrians nearest the crowd camera ask for a slot; the rest take the stock far (crowd-mode) path, exactly like
 // pedestrians past the detail range. The cut is the budget-th nearest visible candidate of the previous pass, and a
 // pedestrian that had a slot last pass ranks a little nearer so the ones on the edge do not flip every frame.
-REXCVAR_DEFINE_BOOL(crackdown_crowd_closer_only, true, "Crackdown",
-                    "Crowd: only the nearest pedestrians get detailed (AI) slots, so the slots stop being re-dealt "
-                    "every frame");
-REXCVAR_DEFINE_INT32(crackdown_crowd_detail_budget, 0, "Crackdown",
-                     "Crowd: detailed slots the closer-only rule aims to use (0 = all but 15)").range(0, 1000);
 
 namespace {
 struct CutState {
@@ -696,11 +667,11 @@ float BitsToFloat(uint32_t bits) {
 void CutNewPass() {
   CutState& s = g_cut;
   const size_t slots = Slots();
-  const int32_t want = REXCVAR_GET(crackdown_crowd_detail_budget);
+  const int32_t want = crackdown::Settings().crowd_detail_budget.Get();
   const size_t budget = std::clamp<size_t>(want > 0 ? size_t(want) : slots - 15, 1, slots);
   // Passes alternate between busy ones and ones where hardly anyone is visible, so a quiet pass only loosens the cut
   // a little (2% of the squared distance per pass) instead of lifting it.
-  if (!REXCVAR_GET(crackdown_crowd_closer_only)) {
+  if (!crackdown::Settings().crowd_closer_only.Get()) {
     s.cut = std::numeric_limits<float>::infinity();
   } else if (s.ranks.size() > budget) {
     std::nth_element(s.ranks.begin(), s.ranks.begin() + (budget - 1), s.ranks.end());
@@ -744,7 +715,7 @@ void CutDistance(PPCRegister& dist, uint32_t limit, uint32_t member) {
   s.native_far = static_cast<int32_t>(dist.u32) > static_cast<int32_t>(limit);
   s.rank = BitsToFloat(dist.u32) * (s.held.count(member) ? 0.7f : 1.0f);
   s.far = s.native_far;
-  if (s.native_far || !REXCVAR_GET(crackdown_crowd_closer_only)) return;
+  if (s.native_far || !crackdown::Settings().crowd_closer_only.Get()) return;
   // Past the cut, or (backstop) this pass has already handed out nearly every slot: a steal would follow.
   const bool full = s.hold.size() + 2 >= Slots();
   if (s.rank > s.cut || full) {
@@ -788,7 +759,7 @@ void crackdown_crowd_reloc_check(PPCRegister& r) {
   if (!Active()) return;
   r.u64 = Relocate(r.u32);
   Watch();
-  if (!(REXCVAR_GET(crackdown_crowd_cap_debug) & 2) || g_check_reports.load() >= 5) return;
+  if (!(crackdown::Settings().crowd_cap_debug.Get() & 2) || g_check_reports.load() >= 5) return;
   uint8_t* base = Base();
   const Block& b = g_block;
   const uint32_t active = guest::Load32(base, kActiveCount);
@@ -822,13 +793,6 @@ void crackdown_crowd_reloc_check(PPCRegister& r) {
 // runs at the same point of the same simulation step on both copies, so both copies move both players on the same tick.
 // It goes through the character's own SetPosition virtual (vtable +168, as the TeleportToNamedLocation script command,
 // sub_8216A490). First at tick crackdown_coop_teleport_tick, then every crackdown_coop_teleport_every ticks (0 = once).
-REXCVAR_DEFINE_INT32(crackdown_coop_pull_count, 0, "Crackdown", "Testing: pedestrians pulled to the co-op players");
-REXCVAR_DEFINE_INT32(crackdown_coop_pull_tick, 900, "Crackdown", "Testing: first crowd pull tick");
-REXCVAR_DEFINE_INT32(crackdown_coop_pull_every, 150, "Crackdown", "Testing: crowd pull repeat ticks");
-REXCVAR_DEFINE_STRING(crackdown_coop_teleport, "", "Crackdown", "Testing: co-op teleport target x,y,z (both copies)");
-REXCVAR_DEFINE_INT32(crackdown_coop_teleport_tick, 1800, "Crackdown", "Testing: first co-op teleport tick");
-REXCVAR_DEFINE_INT32(crackdown_coop_teleport_every, 9000, "Crackdown", "Testing: co-op teleport repeat ticks (0 once)");
-REXCVAR_DEFINE_STRING(crackdown_solo_teleport, "", "Crackdown", "Testing: solo teleport target x,y,z (at the co-op teleport ticks)");
 
 namespace {
 namespace guest = crackdown::guest;
@@ -891,8 +855,8 @@ void WatchPulled(uint8_t* base, int64_t tick) {
 
 void PullCrowd(uint8_t* base, int64_t tick) {
   WatchPulled(base, tick);
-  const int64_t first = REXCVAR_GET(crackdown_coop_pull_tick), every = REXCVAR_GET(crackdown_coop_pull_every);
-  const int count = REXCVAR_GET(crackdown_coop_pull_count);
+  const int64_t first = crackdown::Settings().coop_pull_tick.Get(), every = crackdown::Settings().coop_pull_every.Get();
+  const int count = crackdown::Settings().coop_pull_count.Get();
   if (count <= 0 || every <= 0 || tick < first || (tick - first) % every != 0) return;
   float pos[2][3];
   const bool has[2] = {crackdown::CoopPlayerPosition(0, pos[0]), crackdown::CoopPlayerPosition(1, pos[1])};
@@ -936,7 +900,7 @@ void PullCrowd(uint8_t* base, int64_t tick) {
 }
 
 bool ParseTarget(float out[3]) {
-  const std::string s = REXCVAR_GET(crackdown_coop_teleport);
+  const std::string s = crackdown::Settings().coop_teleport.Get();
   return !s.empty() && std::sscanf(s.c_str(), "%f,%f,%f", &out[0], &out[1], &out[2]) == 3;
 }
 }  // namespace
@@ -1051,7 +1015,7 @@ void crackdown::CrowdTrace(const char* what) {
     }
     g_frame_events.clear();
   }
-  g_frame_events += fmt::format(" {}@{}", what, tick);
+  g_frame_events += std::format(" {}@{}", what, tick);
 }
 
 void crackdown::CrowdFrameBarrier() {
@@ -1117,10 +1081,10 @@ void crackdown::hooks::CoopChecksumStep(PPCContext& ctx, uint8_t* base, crackdow
   if (guest::Load32(base, Layout().coop_session) == 0) {
     // Test-only solo soak: crackdown_solo_teleport moves the local player into the city once, at the co-op teleport
     // tick, then again every crackdown_coop_teleport_every ticks (chaos tests can wander off or get stuck indoors).
-    const std::string s = REXCVAR_GET(crackdown_solo_teleport);
+    const std::string s = crackdown::Settings().solo_teleport.Get();
     float to[3];
     if (s.empty() || std::sscanf(s.c_str(), "%f,%f,%f", &to[0], &to[1], &to[2]) != 3 || !guest::Plausible(step_timing)) return;
-    const int64_t first = REXCVAR_GET(crackdown_coop_teleport_tick), every = REXCVAR_GET(crackdown_coop_teleport_every);
+    const int64_t first = crackdown::Settings().coop_teleport_tick.Get(), every = crackdown::Settings().coop_teleport_every.Get();
     const int64_t tick = step_tick;
     if (tick < first || (every <= 0 ? tick != first : (tick - first) % every != 0)) return;
     static int64_t solo_done = -1;
@@ -1134,7 +1098,7 @@ void crackdown::hooks::CoopChecksumStep(PPCContext& ctx, uint8_t* base, crackdow
   const uint32_t timing = guest::Load32(base, Layout().timing_object);
   if (!guest::Plausible(timing)) return;
   const int64_t tick = guest::Load32(base, timing + 16);
-  const int64_t first = REXCVAR_GET(crackdown_coop_teleport_tick), every = REXCVAR_GET(crackdown_coop_teleport_every);
+  const int64_t first = crackdown::Settings().coop_teleport_tick.Get(), every = crackdown::Settings().coop_teleport_every.Get();
   static bool scanned = false;
   if (!scanned && tick >= first) {
     scanned = true;
@@ -1149,7 +1113,7 @@ void crackdown::hooks::CoopChecksumStep(PPCContext& ctx, uint8_t* base, crackdow
         for (auto [name, obj] : {std::pair{"ctl", ctl}, std::pair{"body", body}}) {
           if (!guest::Plausible(obj)) continue;
           const uint32_t v = guest::Load32(base, obj + off);
-          if (local && (v == local || v == local + 32)) hits += fmt::format(" {}+{:X}={}", name, off, v == local ? "char" : "char+32");
+          if (local && (v == local || v == local + 32)) hits += std::format(" {}+{:X}={}", name, off, v == local ? "char" : "char+32");
         }
       }
       REXLOG_INFO("[CHARSCAN] player {} ctl 0x{:08X} body 0x{:08X} local 0x{:08X}:{}", player, ctl, body, local, hits);
@@ -1209,14 +1173,14 @@ void crackdown::hooks::CrowdJobStage(PPCContext& ctx, uint8_t* base, crackdown::
     static std::string seen;
     static int logs = 0;
     std::lock_guard l(m);
-    const std::string key = fmt::format(" s{}@{}", ctx.r3.u32, std::hash<std::thread::id>{}(std::this_thread::get_id()) % 100000);
+    const std::string key = std::format(" s{}@{}", ctx.r3.u32, std::hash<std::thread::id>{}(std::this_thread::get_id()) % 100000);
     if (seen.find(key) == std::string::npos && logs < 40) {
       seen += key;
       ++logs;
       REXLOG_INFO("[CROWDJOB] new stage/thread{} (all:{})", key, seen);
     }
   }
-  if (REXCVAR_GET(crackdown_crowd_box_restore) && g_crowd_box_valid && CoopSync() && REXCVAR_GET(crackdown_crowd_coop_box)) {
+  if (crackdown::Settings().crowd_box_restore.Get() && g_crowd_box_valid && CoopSync() && crackdown::Settings().crowd_coop_box.Get()) {
     uint8_t* block = base + 0x8307A920 + 8288;
     if (std::memcmp(block, g_crowd_box, sizeof(g_crowd_box)) != 0) {
       // What sub_8236F158 wrote is this copy's real render camera: keep it for the draw stages.
@@ -1237,8 +1201,8 @@ void crackdown::hooks::CrowdJobStage(PPCContext& ctx, uint8_t* base, crackdown::
 // All stages run on one thread ([CROWDJOB]).
 void crackdown::hooks::CrowdRenderStage(PPCContext& ctx, uint8_t* base, crackdown::hooks::GuestFunction original) {
   uint8_t* block = base + 0x8307A920 + 8288;
-  const bool swap = g_real_cam_valid && REXCVAR_GET(crackdown_crowd_box_restore) && g_crowd_box_valid && CoopSync() &&
-                    REXCVAR_GET(crackdown_crowd_coop_box);
+  const bool swap = g_real_cam_valid && crackdown::Settings().crowd_box_restore.Get() && g_crowd_box_valid && CoopSync() &&
+                    crackdown::Settings().crowd_coop_box.Get();
   uint8_t saved[128];
   if (swap) {
     std::memcpy(saved, block, sizeof(saved));
@@ -1266,7 +1230,7 @@ void crackdown::hooks::CrowdCamera(PPCContext& ctx, uint8_t* base, crackdown::ho
       callers.clear();
     }
     ++runs;
-    callers += fmt::format(" {:08X}", g_crowd_caller);
+    callers += std::format(" {:08X}", g_crowd_caller);
   }
   g_crowd_has[0] = g_crowd_has[1] = false;
   if (CoopSync()) {
@@ -1292,7 +1256,7 @@ void crackdown::hooks::CrowdCamera(PPCContext& ctx, uint8_t* base, crackdown::ho
     }
     // Test-only: log both camera inputs, to see whether each copy holds both players' cameras (in some order).
     static uint32_t calls = 0;
-    if ((REXCVAR_GET(crackdown_crowd_cap_debug) & 4) && calls++ % 30 == 0) {
+    if ((crackdown::Settings().crowd_cap_debug.Get() & 4) && calls++ % 30 == 0) {
       const uint32_t timing = guest::Load32(base, Layout().timing_object);
       const uint64_t seed = 0xCBF29CE484222325ull;
       const uint32_t m1 = uint32_t(Fnv(seed, base + ctx.r3.u32, 64)), m2 = ctx.r4.u32 ? uint32_t(Fnv(seed, base + ctx.r4.u32, 64)) : 0;
@@ -1311,7 +1275,7 @@ void crackdown::hooks::CrowdCamera(PPCContext& ctx, uint8_t* base, crackdown::ho
     // the spawner (sub_823689F8 via sub_823650E8) reads them in that order. Make the joiner's state identical to the
     // host's: P1's record at M+23376, pointers in record order, flag 0, P1 first in the arguments.
     constexpr uint32_t kM = 0x82EF8010, kRec1 = kM + 0x95B50, kRec2 = kRec1 + 112;
-    const bool box = REXCVAR_GET(crackdown_crowd_coop_box);
+    const bool box = crackdown::Settings().crowd_coop_box.Get();
     if (!box && guest::Load32(base, kM + 613436) == 1 && ctx.r4.u32 != 0) {
       std::swap(ctx.r3.u64, ctx.r4.u64);
       std::swap(ctx.v1, ctx.v2);
@@ -1352,7 +1316,7 @@ void crackdown::hooks::CrowdCamera(PPCContext& ctx, uint8_t* base, crackdown::ho
       // direction matches eye -> player horizontally, so only pitch is dropped; the scales are a little wider than
       // the title's so pedestrians at the screen edges still count as in view. (An affine box here left the job
       // stages' distance/size maths wrong: black, unlit pedestrians and rows of them.)
-      const float sx = REXCVAR_GET(crackdown_crowd_cam_sx) * 0.01f, sy = REXCVAR_GET(crackdown_crowd_cam_sy) * 0.01f;
+      const float sx = crackdown::Settings().crowd_cam_sx.Get() * 0.01f, sy = crackdown::Settings().crowd_cam_sy.Get() * 0.01f;
       const float kA = -2.5e-6f, kB = 0.05f;
       const float rx = -fz, rz = fx;
       const float fe = fx * eye[0] + fz * eye[2];
@@ -1382,11 +1346,11 @@ void crackdown::hooks::CrowdCamera(PPCContext& ctx, uint8_t* base, crackdown::ho
       // Test-only: the title's own record matrices (before the box replaces them), to rebuild them from synced data
       // in the same form.
       static int dumped = 0;
-      if ((REXCVAR_GET(crackdown_crowd_cap_debug) & 4) && ctx.r3.u32 && dumped++ % 150 == 0) {
+      if ((crackdown::Settings().crowd_cap_debug.Get() & 4) && ctx.r3.u32 && dumped++ % 150 == 0) {
         std::string s, s2;
-        for (int i = 0; i < 16; ++i) s += fmt::format("{:.6g},", guest::LoadFloat(base, ctx.r3.u32 + 4 * i));
+        for (int i = 0; i < 16; ++i) s += std::format("{:.6g},", guest::LoadFloat(base, ctx.r3.u32 + 4 * i));
         if (ctx.r4.u32)
-          for (int i = 0; i < 16; ++i) s2 += fmt::format("{:.6g},", guest::LoadFloat(base, ctx.r4.u32 + 4 * i));
+          for (int i = 0; i < 16; ++i) s2 += std::format("{:.6g},", guest::LoadFloat(base, ctx.r4.u32 + 4 * i));
         REXLOG_INFO("[CROWDMAT] m1 {} eye1 {:.3f},{:.3f},{:.3f} m2 {} eye2 {:.3f},{:.3f},{:.3f} p0 {:.3f},{:.3f},{:.3f} p1 {:.3f},{:.3f},{:.3f}",
                     s, ctx.v1.f32[3], ctx.v1.f32[2], ctx.v1.f32[1], s2, ctx.v2.f32[3], ctx.v2.f32[2], ctx.v2.f32[1],
                     g_crowd_pos[0][0], g_crowd_pos[0][1], g_crowd_pos[0][2], g_crowd_pos[1][0], g_crowd_pos[1][1],
@@ -1398,14 +1362,14 @@ void crackdown::hooks::CrowdCamera(PPCContext& ctx, uint8_t* base, crackdown::ho
   }
   const uint32_t passed = ctx.r3.u32;
   original(ctx, base);
-  if (CoopSync() && REXCVAR_GET(crackdown_crowd_coop_box) && passed != 0) {
+  if (CoopSync() && crackdown::Settings().crowd_coop_box.Get() && passed != 0) {
     std::memcpy(g_crowd_box, base + 0x8307A920 + 8288, sizeof(g_crowd_box));
     g_crowd_box_valid = true;
   }
   {
     // Test-only: does the block hold the matrix we passed?
     static int logged = 0;
-    if ((REXCVAR_GET(crackdown_crowd_cap_debug) & 4) && logged++ % 200 == 0) {
+    if ((crackdown::Settings().crowd_cap_debug.Get() & 4) && logged++ % 200 == 0) {
       REXLOG_INFO("[CROWDBOX] tick {} r4 {:08X} passed {:08X} row3 {:.4f},{:.4f},{:.4f} block row3 {:.4f},{:.4f},{:.4f} has {}{}", guest::Load32(base, guest::Load32(base, Layout().timing_object) + 16), ctx.r4.u32, passed,
                   guest::LoadFloat(base, passed + 48), guest::LoadFloat(base, passed + 52), guest::LoadFloat(base, passed + 56),
                   guest::LoadFloat(base, 0x8307A920 + 8400), guest::LoadFloat(base, 0x8307A920 + 8404),
@@ -1423,7 +1387,7 @@ namespace {
 std::string g_seed_line;
 uint32_t g_seed_tick = 0;
 void SeedTrace(PPCContext& ctx, uint8_t* base, crackdown::hooks::GuestFunction original, char id) {
-  if (!(REXCVAR_GET(crackdown_crowd_cap_debug) & 8) || !CoopSync()) {
+  if (!(crackdown::Settings().crowd_cap_debug.Get() & 8) || !CoopSync()) {
     original(ctx, base);
     return;
   }
@@ -1437,7 +1401,7 @@ void SeedTrace(PPCContext& ctx, uint8_t* base, crackdown::hooks::GuestFunction o
   const uint32_t lr = uint32_t(ctx.lr);
   const uint32_t before = guest::Load32(base, 0x82E0E6F8);
   original(ctx, base);
-  g_seed_line += fmt::format(" {}@{:08X}:{:X}>{:X}", id, lr, before, guest::Load32(base, 0x82E0E6F8));
+  g_seed_line += std::format(" {}@{:08X}:{:X}>{:X}", id, lr, before, guest::Load32(base, 0x82E0E6F8));
 }
 }  // namespace
 void crackdown::hooks::SeedUseA(PPCContext& c, uint8_t* b, GuestFunction o) { SeedTrace(c, b, o, 'a'); }

@@ -20,18 +20,16 @@ Co-op Settings
   Game      Pedestrians, pedestrian limit, traffic, most cars, explosions, gang aggression, Agency heat,
             gang heat stars, skip intro.
   Screen    Players, two monitors or split screen, each player's monitor, fullscreen or a window
-            (1280x720 up to 2560x1440), frame rate for 1 player, FPS in the title, frame counter.
-  Graphics  Render resolution (1x to 4x the original 720p), upscaling (Bilinear, AMD FSR 1 or AMD CAS),
-            anti-aliasing (FXAA), internal render, multisampling, texture filtering, VSync, letterbox or
+            (1280x720 up to 2560x1440), frame rate (1 player; co-op runs at 30), FPS in the title, frame counter.
+  Graphics  Render resolution (1x to 4x the original 720p), anti-aliasing (FXAA), internal render, multisampling, texture filtering, VSync, letterbox or
             stretch.
   Both players always get the same Game and Graphics settings.
-  Upscaling: AMD FSR 1 makes the picture noticeably sharper for almost no cost. Try it before raising Render
-  resolution: both players' games draw at once, so 2x needs a strong GPU and 3x/4x a very strong one.
+  Render resolution: both players' games draw at once, so 2x needs a strong GPU and 3x/4x a very strong one.
   Fullscreen fits the picture to the monitor's shape (16:9, 16:10, 21:9 or 32:9), so wide monitors are filled.
   The game's own launcher has the same options, but Start Co-op uses the screen choices in Co-op Settings.
 
 Joining up (2 players)
-  Campaign > Play Now - Co-op > System Link.
+  Campaign > Play Now - Co-op > Host/Join Local Network Game.
   Player 1 picks "Host a game", Player 2 picks "Join another player", then Player 1 starts.
 
 Controls

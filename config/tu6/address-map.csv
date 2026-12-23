@@ -1,6 +1,10 @@
 kind,name,tu0,tu6,tu0_word,tu6_word,tu0_size,tu6_size,evidence
 fn,pad state,82743798,827CCB18,,,16,16,tail call of the XamInputGetState thunk; its caller maps; ratio 1.00
+fn,pad keystroke,827437C0,827CCB40,,,64,64,the only caller of the XamInputGetKeystrokeEx thunk; identical code; ratio 1.00
 fn,camera constructor,822846A0,822AB4D0,,,280,280,writes the camera aspect; one writer in both; ratio 1.00
+fn,camera frustum,82295D10,822BE448,,,2440,2440,planes and corners from the angle times the zoom; ratio 1.00
+fn,camera projection,82296748,822BEE80,,,560,560,projection matrix from the angle times the zoom; ratio 1.00
+fn,camera view,82284FA0,822ABDD0,,,184,184,copies the camera into the renderer's view record; ratio 1.00
 fn,xaudio rendezvous,82A50000,82AD8EB8,,,264,264,identical code; ratio 1.00
 fn,job reset event,82A4FA70,821512C0,,,16,16,folded body; 4/4 callers and the vtable slots map; ratio 1.00
 fn,audio mixer callback,82A4BEF8,82AD4E80,,,96,96,callees map (renderer and XAudio import); pointer slots map; ratio 1.00
@@ -15,7 +19,8 @@ fn,vehicle damage C,824C1A10,82514B78,,,664,664,same code; vehicle field +7664; 
 fn,vehicle damage D,824D51B8,82533750,,,1304,1408,same code; state byte +3059 became +3043; ratio 0.86
 fn,engine torque,8249E808,824F1660,,,992,992,vehicle state +3064 became +3048; ratio 1.00
 fn,walk velocity,824FC190,8255ED88,,,2648,3424,caller maps; same velocity block; takes a new float argument; ratio 0.63
-fn,jump launch,822ECED0,,,,752,,launch velocity is no longer a character field; not mapped
+fn,jump launch,822ECED0,,,,752,,Base function hook; Title Update 6 reaches its launch through the crackdown_jump_launch_displacement site
+note,jump launch solver,,8231E980,,,,728,same vtable calls 100-120, 336 and 1108 as 822ECED0; velocity set by slot 208 of the component at character+1260 (822D25E8 -> slot 212 822D5688)
 fn,crt memcpy,82ABDF90,82B475B0,,,1056,1056,identical code; ratio 1.00
 fn,crt memmove,82AB5F10,82B3F930,,,192,192,identical code; ratio 1.00
 fn,crt memset,82ABDE40,82B47460,,,160,160,identical code; ratio 1.00
@@ -43,7 +48,23 @@ fn,engine movie,826A8940,82730A70,,,288,208,movie path table MSGS/RTW_Logo at th
 fn,play video,82624A30,82696DA0,,,144,144,videos-disabled singleton byte +152 unchanged; ratio 0.92
 fn,sequence frame,82653FC0,826CD158,,,808,840,callback of the step table 4 5 6 7 8 10 8 10; calls the advance function; ratio 0.84
 fn,apply language,823819A0,823C1188,,,136,216,locale table order unchanged; call site maps; ratio 0.36
+fn,dlc digest check,,826FC858,,,,1264,Title Update 6 only (DLCValidate: Digest2.txt and the files it lists); one caller
+fn,music slider shown,826756B8,826F18D8,,,136,136,audio screen musicSlider: range 0-100; value from the options music volume; ratio 1.00
+fn,voice slider shown,82675740,826F1960,,,136,136,audio screen voiceOverSlider: range 0-100; value from the options voice volume; ratio 1.00
 fn,vehicle action,824A1708,824F4600,,,664,664,identical code; vtable slot maps; ratio 1.00
+fn,network start,824613C8,824B38E8,,,484,484,the title's network start for every networked session; r6 says LIVE or System Link; identical code; ratio 1.00
+fn,network stop,82460D60,824B3280,,,312,312,closes the session's sockets and unregisters its key; identical code; ratio 1.00
+fn,control handler attach,82696898,8271C328,,,364,376,the host/join menu constructor attaches each button's click handler through it; callers map; the Local Network click handler it attaches is 82663C68 / 826DDDC8 (opens screen 34, identical code); ratio 0.96
+fn,gameplay input,824F7B58,825591D0,,,1696,3096,local player gameplay input; reads the driving actions behind vehicle flags 0x18; the TU6 body calls targeting input; ratio 0.56
+fn,targeting input,824FF4A8,82562630,,,1064,1064,player lock-on input; aim action global and targeting +3188; ratio 1.00
+fn,target lock,82578660,825E2FF8,,,560,560,posts the TargetLocked and TargetUnLocked messages; lock flags moved by 12; ratio 1.00
+fn,find best target,82576860,825E11F8,,,2568,2600,only call is in target selection; ratio 0.98
+fn,aim ray,825765A8,825E0F40,,,696,696,camera aim ray; the aim update calls it in both; ratio 1.00
+scan,camera aim flag,8228A828,822B1AF0,,,2248,2248,camera update that clears and sets the lock framing flag; state 0 or 1 to 4 on it; ratio 1.00
+scan,camera aim yaw,82290398,822B82A0,,,2728,2720,state 4 handler; its no-target path sets the controller yaw; ratio 1.00
+scan,camera mode change,8228BAB8,822B2E18,,,1680,1696,SetState; leaving state 4 for 0 it turns the controller toward the aim view target point
+scan,targeting get target,8257A040,825E49F8,,,64,64,targeting vtable slot +32: the locked link else the candidate link; ratio 1.00
+scan,targeting locked aim point,825797C8,825E4160,,,272,272,targeting vtable slot +44: loads the locked link with no null check; ratio 1.00
 call,movie singleton,8232EA18,82363DE8,,,160,184,singleton constructor maps; ratio 0.79
 call,sequence advance,826544E0,826CD5E0,,,320,432,step table advance; callback calls it; ratio 0.84
 site,crackdown_audio_barrier_escape,82A500DC,82AD8F94,7F2A5800,7F2A5800,,,same function r=1.0
@@ -57,11 +78,24 @@ site,crackdown_ground_snap_decay,822A2DB8,822CBA70,EC000372,EC000372,,,fmuls f0,
 site,crackdown_ground_snap_lerp,822A2E28,822CBAE4,EDAD0032,EDAD0032,,,fmuls f13,f13,f0
 site,crackdown_first_gravity_step,822AA8F4,822D31EC,EC0005F2,EC0005F2,,,fmuls f0,f0,f23; f13 accumulator
 site,crackdown_ragdoll_pose_dt,822BA2E8,822E72B8,48011D19,48014089,,,character is r30 in TU6
+site,crackdown_jump_launch_displacement,,8231EAA0,,7D6903A6,,,mtctr before the slot 208 launch call; f1 displacement; f2 air time; r3 component; r30 character
 site,crackdown_hit_merge_window,822E191C,823128E0,396B000A,48000008,,,addi r11,r11,5 in TU6
 site,crackdown_ragdoll_tick_window,822BA48C,822E74F8,394B000F,394B000F,,,addi r10,r11,15 same
 site,crackdown_projectile_probe_dt,823672B0,8239E708,392101DC,392101DC,,,same stack slot r1+476
 site,crackdown_crowd_anim_step,823308DC,82365AA4,C00AD7CC,C00A8154,,,lfs f0 of 1/30 (value verified)
+site,crackdown_crowd_move_step,8233871C,8236D92C,EC000372,EC000372,,,fmuls f0,f0,f13 of the crowd move (speed * step; same instruction in both builds)
+site,crackdown_crowd_smoothing_step,82338850,8236DAA8,11A06A8C,11A06A8C,,,vspltw v13,v13,0 of the 0.05 velocity smoothing factor (same instruction in both builds)
+site,crackdown_crowd_integrate_step,823311C0,82366368,11A058C3,11A058C3,,,lvx128 v13 of the crowd integrator position, before its velocity load (same instruction in both builds)
+site,crackdown_crowd_ped_spawn,82331650,82366814,7C68382E,7C68382E,,,lwzx r3,r8,r7 of the crowd pedestrian pool allocator: r3 is the pedestrian handed out (same instruction in both builds)
 site,crackdown_cosmetic_timer_step,823FF534,8244D8D4,C1AAF2B4,C1AA27E0,,,lfs f13 of 0.033 (value verified)
+site,crackdown_tu6_update_step,,8254F810,,C3AB8084,,,TU6 only lfs f29 of 1/30: +340 countdown; +324 rate; dt at r1+132
+site,crackdown_tu6_tick_fade,,825676E8,,2F0B001E,,,TU6 only cmpwi r11 30 of the tick fade; bge target 82567714
+site,crackdown_free_aim_camera_lock,8228AACC,822B1D94,38C10050,38C10050,,,after the lock flag is decided; same function and state transitions
+site,crackdown_free_aim_camera_yaw,82290B0C,822B8A14,807F1640,807F1650,,,state 4 no-target path before the controller yaw is set; reached only from that path
+site,crackdown_free_aim_view_target,82290490,822B8398,C33BE528,C33BE404,,,state 4 after the GetTarget call; r3 chooses the target or no-target path
+site,crackdown_free_aim_camera_pitch,82290CB8,822B8BBC,FF0D0000,FF0D0000,,,state 4 no-target path compares the pitch it computed before storing it to the controller
+site,crackdown_free_aim_exit_pitch,8228BCCC,822B3028,D00B1490,D00B16F8,,,state 4 or 10 to 0 before the re-aim pitch is stored to the controller
+site,crackdown_free_aim_exit_yaw,8228BD68,822B30C4,48278151,482B4685,,,the same exit before SetYaw takes the re-aim yaw
 site,crackdown_camera_lift_divisor,8228FDDC,822B763C,EC006824,EF806824,,,fdivs f28,f0,f13; f13 forward y
 site,crackdown_mouse_look_camera_a,824FC15C,8255EC60,7F83E378,7F63DB78,,,yaw f22 pitch f30
 site,crackdown_mouse_look_camera_b,824FABF0,8255D588,7F63DB78,7F63DB78,,,yaw f28 pitch f31
@@ -95,6 +129,7 @@ return,gpu_wait_ring_progress_return,826BA6EC,82743A84,2C030000,2C030000,,,after
 return,gpu_wait_swap_throttle_return,826BD160,827464F8,2C030000,2C030000,,,after the poll call
 return,gpu_wait_resource_return,826CD9C0,82756D68,2C030000,2C030000,,,after the poll call
 data,camera_aspect,82BAA498,82C3ACB8,,,,,16 readers and one writer map one to one
+data,camera_manager,82DE2574,82E799C0,,,,,drawn camera at +272 and camera list at +260 in both; 5 aligned list readers
 data,time_scale,82C63578,82CF6C98,,,,,base plus +20 in the identical frame delta getter
 data,timing_object,82DE25C0,82E79A14,,,,,39 aligned references
 data,limiter_frame_rate,82BAA330,82C3A9A4,,,,,12 readers and writers map one to one
@@ -102,6 +137,9 @@ data,measured_frame_valid,82DE3FB0,82E7B447,,,,,30 aligned references
 data,measured_frame_ms,82D99128,82E2C268,,,,,16 readers map; two new readers
 data,player_controller,82DE3F3C,82E7B3DC,,,,,245 aligned references
 data,coop_session,82DE3EA8,82E7B344,,,,,136 aligned references
+data,sync_checksum_manager,82BAEB78,82C3F4D8,,,,,r3 of the checksum recompute in the type 8 sync check (Base 8246A938/8246A9A4 to sub_8231B8E8; TU6 824BCFE0/824BD04C to sub_8234F5B8)
+data,network_manager,82DE27E4,82E79C44,,,,,the players' bodies the co-op checksum sums (Base sub_8231B190 / TU6 sub_8234EE60 when the tick passes 10)
+data,water_manager,82DE4338,82E7B7F0,,,,,the main-loop tail copies its +280 wave time to +284 and flips +360 (Base sub_82324330 / TU6 sub_823583F0)
 data,entity_manager,82DE3F2C,82E7B3CC,,,,,15 users map one to one
 data,font_object,82D94CBC,82E27B78,,,,,10 users map one to one; offsets 68/72/76 unchanged
 data,camera_tuning,82DE258C,82E799DC,,,,,mouse look camera code; pitch limits +80/+84 unchanged
@@ -111,6 +149,8 @@ data,thrown_weapon_vtable_0,820991D8,820A0530,,,,,constructor maps with ratio 1.
 data,thrown_weapon_vtable_1,8209C3D0,8209C2B0,,,,,constructors map with ratio 1.0
 data,thrown_weapon_vtable_2,8209CA90,8209C988,,,,,constructor maps with ratio 1.0
 data,thrown_weapon_vtable_3,8209D0D8,8209CFE8,,,,,constructor maps with ratio 1.0
+data,thrown_weapon_vtable_4,820991D8,820A1DB0,,,,,TU6 only: direct user of the base throw 82399B28 and consume 82399CC8; ratio 1.0 on TU6; Base has no fifth class and repeats the first
+data,aim_action,82D94DB8,82E27C94,,,,,action id the targeting input asks the input object about
 layout,character_look_target,5040,3088,,,,,both look target readers
 layout,character_ragdoll_flags,4220,2436,,,,,start ragdoll: byte set became bit 0x20 of a flags byte
 layout,character_ragdoll_mask,255,32,,,,,start ragdoll: byte set became bit 0x20 of a flags byte
@@ -118,19 +158,31 @@ layout,character_primary_equipment,6304,4304,,,,,weapon equip code
 layout,character_secondary_equipment,6308,4308,,,,,weapon swap code
 layout,character_vehicle,5580,3588,,,,,driving checks
 layout,character_vehicle_flags,5457,3473,,,,,driving checks; bit 0x10 unchanged
+layout,character_targeting,5152,3188,,,,,targeting input and aim update
+layout,controller_zoomed,4976,7503,,,,,zoom getter of the controller vtable; stick scaling
+layout,targeting_forced_target,1956,1968,,,,,lock update and target selection
+layout,camera_aim_framing,6059,6091,,,,,camera update flag raised by a locked target
+layout,camera_state,6508,6540,,,,,camera update state; 4 is the aim view
+layout,camera_controller,5696,5712,,,,,state 4 handler controller load before the yaw call
+layout,controller_yaw,5268,5884,,,,,yaw setter and the state 4 read back
+layout,controller_pitch,5264,5880,,,,,state 4 pitch store after the pitch compare
+layout,targeting_locked,732,748,,,,,targeting slot +44 load; slot +32 reads it before the candidate
 layout,vehicle_state,3064,3048,,,,,engine torque function
 layout,controller_desired_velocity,5072,5696,,,,,stick to world block of the walk velocity function
 layout,controller_aim_0,5152,5760,,,,,aim update
 layout,controller_aim_1,5104,5728,,,,,aim update
 layout,action_character,260,252,,,,,jump action
 layout,sequence_state,136,140,,,,,intro sequence callback
+layout,camera_fov,6520,6552,,,,,camera frustum; set to 70 by the camera constructor
+layout,camera_zoom,6528,6560,,,,,camera frustum; multiplies the angle
 layout,camera_bytes,7152,7184,,,,,camera follow state moved by 32
 layout,camera_velocity,6336,6368,,,,,camera update
 layout,camera_target,6352,6384,,,,,camera update
 layout,camera_previous_target,6368,6400,,,,,camera update
 layout,camera_listener_point,6384,6416,,,,,camera update
 layout,hit_merge_ticks,10,5,,,,,addi of the hit-reaction merge window
-layout,jump_height_cheat,1,0,,,,,launch solver no longer writes a character field
+layout,jump_height_cheat,1,1,,,,,Title Update 6 reaches the launch through the crackdown_jump_launch_displacement site
+data,jump_gravity_constant,8207047C,82070594,,,,,float the launch velocity multiplies by the gravity scale and the squared air time
 fn,orb pickup constructor,824EFD98,8254EF28,,,204,212,vtable write at offset 0 matches orb_pickup_vtable; allocation size 320 in both; ratio 0.98
 fn,orb pickup destructor,824EFE68,8254D8F8,,,156,156,vtable slot 0 of orb_pickup_vtable in both; ratio 1.00
 fn,orb list descriptor shown check,823E9490,824324E0,,,616,584,vtable slot 1 of orb_list_vtable in both; ratio 0.76
@@ -145,3 +197,106 @@ data,orb_list_vtable,820A83C8,820AD9D8,,,,,slots 0/1 are the matched position ge
 data,orb_supply_points,82DE2678,82E79AD4,,,,,allocation size 2816 (44 entries of 64 bytes) in both; the position getter indexes it at +64 with stride 64 in both
 data,orb_unset_pan,820722DC,820725DC,,,,,read by the orb pickup constructor and the pause map view's world-to-layout conversion identically in both
 data,orb_pan_factor,8207047C,82070594,,,,,base of the same constant block as orb_unset_pan in the pause map view's world-to-layout conversion
+data,options_object,835D47F8,835FC0E0,,,,,global the options accessor allocates (5556 and 5880 bytes) and returns
+layout,options_music_volume,1720,2032,,,,,float the music slider shows and its handler writes
+layout,options_voice_volume,1716,2028,,,,,float the voice slider shows and its handler writes
+site,crackdown_hud_fit_vertices,823D1508,82418998,482E8181,4832A089,,,HUD element draw: bl DrawVerticesUP; r5 vertex count; r6 24-byte vertices; both reach the same draw
+site,crackdown_hud_restore_vertices,823D150C,8241899C,38C00000,38C00000,,,instruction after the HUD element draw
+site,crackdown_hud_fit_vertices,823D98E4,8242157C,482DFDA5,483214A5,,,HUD quad-list batch (first pass) before DrawVerticesUP
+site,crackdown_hud_restore_vertices,823D98E8,82421580,807D0268,807D0268,,,instruction after the first quad-list batch draw
+site,crackdown_hud_fit_vertices,823D998C,82421624,482DFCFD,483213FD,,,HUD quad-list batch (second pass) before DrawVerticesUP
+site,crackdown_hud_restore_vertices,823D9990,82421628,807D0EF4,807D0EF4,,,instruction after the second quad-list batch draw
+site,crackdown_hud_fit_vertices,823FD3F4,8244A9A4,482BC295,482F807D,,,HUD icon batch flush inside the loop before DrawVerticesUP
+site,crackdown_hud_restore_vertices,823FD3F8,8244A9A8,3BC00000,3BC00000,,,instruction after the in-loop icon batch draw
+site,crackdown_hud_fit_vertices,823FD430,8244A9E0,482BC259,482F8041,,,HUD icon batch final flush before DrawVerticesUP
+site,crackdown_hud_restore_vertices,823FD434,8244A9E4,807C00DC,807C00DC,,,instruction after the final icon batch draw (also its skip branch target)
+site,crackdown_hud_marker_x,823E213C,82429F9C,D1A1FFF0,D1A1FFF0,,,HUD world-to-frame projection stores x = ndc.x * 1280 + offset from f13
+site,crackdown_hud_marker_y,823E2148,82429FA8,D001FFF4,D001FFF4,,,HUD world-to-frame projection stores y = ndc.y * 720 + offset from f0
+site,crackdown_hud_target_marker,823F2BE4,8243CFCC,D01C0004,D01A0004,,,lock-on reticle stores the camera projection (f0 x; f13 y) as its position; element register r28 became r26
+site,crackdown_xui_frame_ortho,827094C0,827927B0,38800004,38800004,,,XUI viewport ortho after its transpose and before the c4-c7 upload; r5 = r1+144 holds the rows; the viewport is 32 bytes below
+site,crackdown_font_fit_transform,82409998,82458228,482A95D1,482E40D9,,,font begin: bl SetVertexShaderConstantF(r3 device, 3, r5 = font+148 glyph-to-frame transform, 4)
+site,crackdown_font_restore_transform,8240999C,8245822C,817E0090,817E0090,,,instruction after the font transform upload (also the begin early-out target)
+site,crackdown_xui_text_scissor,8240AF04,824597C4,482A6C5D,482E1735,,,XUI text: second bl SetScissorRect(r3 device, r4 = r1+112 RECT from the element transform)
+site,crackdown_xui_video_fit_vertices,82283DB0,822AAA70,484358D9,48497FB1,,,XUI video element: bl DrawVerticesUP(r3 device, 6, r5 count, r6 vertices, r7 stride 20) in frame pixels
+site,crackdown_xur_splash_backdrop,826FC660,827859A8,815D0000,815D0000,,,XUI binary loader: lwz r10,0(r29) with r29 = scene data, before the XUIB checks
+site,crackdown_xui_picture_matrix,,8269A44C,,480A1EB5,,,TU6 only masked vehicle picture: bl SetVertexShaderConstantF(r3 device, 0, r5 = element+64 matrix, 4)
+site,crackdown_xui_figure_fill,8270A0D0,827933C0,814B0008,814B0008,,,XUI solid fill sub_8270A0A8: lwz r10,8(r11) with r11 = fill mesh and r4 = render context, before its DrawPrimitiveUP or DrawIndexedPrimitiveUP
+site,crackdown_xui_figure_fill_restore,8270A160,82793450,38210070,38210070,,,XUI solid fill: addi r1,r1,112 on the exit shared by both draws
+site,crackdown_xui_element_opacity,826E9E24,8277307C,480213ED,48021485,,,XUI element render state: bl XuiRenderSetColorFactor(r3 dc, r4 factor) with r31 = element
+site,crackdown_grenade_throw_decision,82310538,8234353C,2B0A0000,2B0A0000,,,throw action keep-grenade bit test; r11 component; r31 equipped; r30 thrown; reserve +1316 spent after it
+site,crackdown_grenade_throw_spent,823105B0,823435B4,817C0010,817C0010,,,join after the throw action spent or kept the equipped grenade
+site,crackdown_simulated_camera_aspect,82295DB0,822BE4E8,C184A498,C184ACB8,,,frustum builder loads the picture aspect: lfs f12
+site,crackdown_simulated_camera_aspect,822967F4,822BEF2C,C1A7A498,C1A7ACB8,,,projection builder loads the picture aspect: lfs f13
+fn,online live signin state,82744758,827CDB20,,,4,4,import thunk of XamUserGetSigninState; identical code; ratio 1.00
+fn,online live check privilege,82744760,827CDB28,,,144,144,calls XamGetSystemVersion/XamUserGetSigninState/XamUserCheckPrivilege; identical code; ratio 1.00
+fn,online live get xuid,82744B50,827CDF18,,,80,80,calls XamUserGetXUID; identical code; ratio 1.00
+fn,online live get name,82744750,827CDB18,,,4,4,import thunk of XamUserGetName; identical code; ratio 1.00
+fn,online live show friends,82744C80,827CB8E8,,,4,4,import thunk of XamShowFriendsUI; identical code; ratio 1.00
+fn,online live invite accepted info,829299B0,829B2A80,,,304,304,calls XamAlloc/XMsgInProcessCall/XamFree; identical code; ratio 1.00
+fn,online live invite send,82929AE0,829B2BB0,,,804,804,XInviteSend: XamAlloc 0xE82C and XMsgStartIORequest of XLIVEBASE 0x00050002; identical code; ratio 1.00
+fn,online live show gamercard,82744C88,827CB8F0,,,8,8,tail call of XamShowGamerCardUIForXUID with r5 zero; identical code; ratio 1.00
+fn,online live set context,82744618,827CD9E0,,,148,148,XUserSetContext: XMsgStartIORequest of XGI 0x000B0006; identical code; ratio 1.00
+fn,online live set property,827446B0,827CDA78,,,156,156,XUserSetProperty: XMsgStartIORequest of XGI 0x000B0007; identical code; ratio 1.00
+fn,online live session create,8292A9B8,829B3A88,,,396,396,calls XamSessionCreateHandle/XamSessionRefObjByHandle/XMsgStartIORequest; identical code; ratio 1.00
+fn,online live session delete,8292AB48,829B3C18,,,172,172,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session leave 1,8292AD48,829B3E18,,,164,164,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session leave 2,8292ADF0,829B3EC0,,,164,164,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session start,8292AF70,829B4040,,,152,152,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session end,8292B008,829B40D8,,,172,172,calls XamSessionRefObjByHandle/XMsgStartIORequest/ObDereferenceObject; identical code; ratio 1.00
+fn,online live session search,8292B0B8,829B4188,,,240,240,calls XMsgStartIORequest; identical code; ratio 1.00
+fn,online live session search by id,8292B1A8,829B4278,,,232,232,calls XMsgStartIORequest; identical code; ratio 1.00
+fn,online net create key,829293D0,829B24A0,,,16,16,calls NetDll_XNetCreateKey; identical code; ratio 1.00
+fn,online net key registration 1,829293E0,829B24B0,,,16,16,calls NetDll_XNetRegisterKey; identical code; ratio 1.00
+fn,online net key registration 2,829293F0,829B24C0,,,12,12,calls NetDll_XNetUnregisterKey; identical code; ratio 1.00
+fn,online net xn addr to in addr,82929400,829B24D0,,,20,20,calls NetDll_XNetXnAddrToInAddr; identical code; ratio 1.00
+fn,online net in addr to xn addr,82929430,829B2500,,,20,20,calls NetDll_XNetInAddrToXnAddr; identical code; ratio 1.00
+fn,online net connect,82929460,829B2530,,,12,12,calls NetDll_XNetConnect; identical code; ratio 1.00
+fn,online net connect status,82929470,829B2540,,,12,12,calls NetDll_XNetGetConnectStatus; identical code; ratio 1.00
+fn,online net qos listen,82929480,829B2550,,,28,28,calls NetDll_XNetQosListen; identical code; ratio 1.00
+fn,online net qos lookup,829294A0,829B2570,,,104,104,calls NetDll_XNetQosLookup; identical code; ratio 1.00
+fn,online net qos release,82929508,829B25D8,,,12,12,calls NetDll_XNetQosRelease; identical code; ratio 1.00
+fn,online net title xn addr,82929518,829B25E8,,,12,12,calls NetDll_XNetGetTitleXnAddr; identical code; ratio 1.00
+fn,online sock socket,829295E0,829B26B0,,,20,20,calls NetDll_socket; identical code; ratio 1.00
+fn,online sock close,829295F8,829B26C8,,,12,12,calls NetDll_closesocket; identical code; ratio 1.00
+fn,online sock shutdown,82929608,829B26D8,,,16,16,calls NetDll_shutdown; identical code; ratio 1.00
+fn,online sock ioctl,82929618,829B26E8,,,20,20,calls NetDll_ioctlsocket; identical code; ratio 1.00
+fn,online sock set option,82929630,829B2700,,,28,28,calls NetDll_setsockopt; identical code; ratio 1.00
+fn,online sock get option,82929650,829B2720,,,28,28,calls NetDll_getsockopt; identical code; ratio 1.00
+fn,online sock get name,82929670,829B2740,,,20,20,calls NetDll_getsockname; identical code; ratio 1.00
+fn,online sock get peer name,82929688,829B2758,,,20,20,calls NetDll_getpeername; identical code; ratio 1.00
+fn,online sock bind,829296A0,829B2770,,,20,20,calls NetDll_bind; identical code; ratio 1.00
+fn,online sock connect,829296B8,829B2788,,,20,20,calls NetDll_connect; identical code; ratio 1.00
+fn,online sock listen,829296D0,829B27A0,,,16,16,calls NetDll_listen; identical code; ratio 1.00
+fn,online sock accept,829296E0,829B27B0,,,20,20,calls NetDll_accept; identical code; ratio 1.00
+fn,online sock select,829296F8,829B27C8,,,28,28,calls NetDll_select; identical code; ratio 1.00
+fn,online sock recv,82929718,829B27E8,,,24,24,calls NetDll_recv; identical code; ratio 1.00
+fn,online sock recv from,82929730,829B2800,,,32,32,calls NetDll_recvfrom; identical code; ratio 1.00
+fn,online sock send,82929750,829B2820,,,24,24,calls NetDll_send; identical code; ratio 1.00
+fn,online sock send to,82929768,829B2838,,,32,32,calls NetDll_sendto; identical code; ratio 1.00
+fn,online sock event select,82929788,829B2858,,,20,20,calls NetDll_WSAEventSelect; identical code; ratio 1.00
+fn,online sock last error,829297A8,829B2878,,,4,4,import thunk of NetDll_WSAGetLastError; identical code; ratio 1.00
+fn,online sock wait for events,829297C0,829B2890,,,4,4,import thunk of NetDll_WSAWaitForMultipleEvents; identical code; ratio 1.00
+call,online session options singleton,82459848,824AB9B0,,,196,208,no-argument accessor of the game options singleton; same +68 and +92 fields; TU6 allocator takes more arguments and the object grows by 16 bytes at its end; sequence ratio 0.87
+call,online session option value,82459798,824AB900,,,172,172,reads the option the singleton returns; identical code; ratio 1.00
+call,online dlc feature singleton,,821511F0,,,,180,Title Update 6 only; cDLCFeatures accessor; its object is refreshed by 82408FA0
+call,online dlc resources cover features,,82409930,,,,212,Title Update 6 only; the rule its search results (82470740) and lobby (826DB9B8) apply
+fn,online title profile state,82418938,82467818,,,100,100,reads the sign-in state and ban-check bytes; ratio 1.00
+fn,online storage server path,8292B8D8,829B49A8,,,184,184,calls XMsgInProcessCall 0x58035 with a user index; ratio 1.00
+fn,online storage server path by xuid,8292B990,829B4A60,,,160,160,calls XMsgInProcessCall 0x58035 with user 254; ratio 1.00
+fn,online storage download,8292A320,829B33F0,,,736,736,calls XamAlloc/XMsgStartIORequest; ratio 1.00
+fn,online storage upload,8292A600,829B36D0,,,660,660,calls XamAlloc/XMsgStartIORequest; ratio 1.00
+fn,online marketplace counts,8292B808,829B48D8,,,204,204,XContentGetMarketplaceCounts: XMsgStartIORequest 0x58009; ratio 1.00
+fn,online friends enumerator,82929850,829B2920,,,352,352,XFriendsCreateEnumerator: XMsgInProcessCall 0x58020; ratio 1.00
+fn,online enumerate,82744D40,827CE0D8,,,24,24,XamEnumerate wrapper with flags 0; ratio 1.00
+fn,startup initial screen,8266C7D8,826E7608,,,832,800,initial screen state machine; state at +8 of the argument; ratio 0.76
+fn,startup save steps,826739B8,826EFBD8,,,588,588,new save write and close steps; state at +8; ratio 1.00
+fn,online mute list query,829297D0,829B28A0,,,80,80,XUserMuteListQuery: XMsgInProcessCall 0x5800E; identical code; ratio 1.00
+fn,online network error raised,823C49A0,82406A78,,,152,168,sets the network manager error byte; TU6 adds error states; ratio 0.80
+fn,online host aborts network game,823C5420,82407708,,,176,176,the only caller of the message 173 sender; sets manager +757; ratio 1.00
+fn,online host abort received,82475BE0,824C8368,,,88,88,message 173 case of the network message switch; raises error 0 or 1; ratio 1.00
+fn,online network screen leave,826160E8,82689818,,,552,552,slot 7 of the frontend network screens; calls the host abort while manager +757 is 0; ratio 0.93
+fn,ocean height,825D44D0,82640AB8,,,688,792,reads the water global; region -1 samples two 128x128 wave textures below +264; ratio 0.93
+data,network_session,82DE3EA0,82E7B33C,,,,,+13 is the failed flag both builds set in the network error raise
+call,network error dialog,823C6640,82363C58,,,156,184,lazy getter of the network error box; ratio 0.80
+call,network error accept,8266EA18,826EA520,,,84,84,OK handler of the box; ratio 1.00
+call,network leave to menu,8266EA70,826EA578,,,112,112,leave path of the OK handler; ratio 1.00

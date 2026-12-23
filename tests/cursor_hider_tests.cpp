@@ -43,15 +43,15 @@ std::string Between(const std::string& source, const char* from, const char* to)
   return source.substr(start, end == std::string::npos ? std::string::npos : end - start);
 }
 
-rex::input::X_INPUT_GAMEPAD Pad(uint16_t buttons = 0, int16_t thumb_lx = 0, int16_t thumb_ly = 0,
+rex::hid::PadState Pad(uint16_t buttons = 0, int16_t thumb_lx = 0, int16_t thumb_ly = 0,
                                 int16_t thumb_rx = 0, int16_t thumb_ry = 0, uint8_t left_trigger = 0,
                                 uint8_t right_trigger = 0) {
-  rex::input::X_INPUT_GAMEPAD pad{};
-  pad.buttons.set(buttons);
-  pad.thumb_lx.set(thumb_lx);
-  pad.thumb_ly.set(thumb_ly);
-  pad.thumb_rx.set(thumb_rx);
-  pad.thumb_ry.set(thumb_ry);
+  rex::hid::PadState pad{};
+  pad.buttons = buttons;
+  pad.thumb_lx = thumb_lx;
+  pad.thumb_ly = thumb_ly;
+  pad.thumb_rx = thumb_rx;
+  pad.thumb_ry = thumb_ry;
   pad.left_trigger = left_trigger;
   pad.right_trigger = right_trigger;
   return pad;
@@ -81,20 +81,63 @@ void TestCursorHider() {
 void TestOverlay() {
   CursorHider hider;
   CHECK(hider.ControllerInput() == kHide);
-  CHECK(hider.SetOverlayOpen(true) == std::nullopt);
+  // Opening an overlay forces the cursor visible and saves the gameplay device.
+  CHECK(hider.SetOverlayOpen(true) == kShow);
   CHECK(hider.overlay_open());
-  CHECK(hider.MouseMoved() == kShow);
+  CHECK(hider.visible());
+  CHECK(hider.MouseMoved() == std::nullopt);
   CHECK(hider.MouseButtonPressed() == std::nullopt);
   CHECK(hider.MouseWheelMoved() == std::nullopt);
-  CHECK(hider.KeyboardInput() == kHide);
+  CHECK(hider.KeyboardInput() == std::nullopt);
   CHECK(hider.ControllerInput() == std::nullopt);
+  // Closing the overlay restores the prior gameplay device (controller -> hidden).
+  CHECK(hider.SetOverlayOpen(false) == kHide);
+  CHECK(!hider.overlay_open());
+  CHECK(!hider.visible());
   CHECK(hider.last_device() == CursorInputDevice::kController);
-  CHECK(hider.SetOverlayOpen(false) == std::nullopt);
+
+  // Nested overlays: closing one keeps the cursor visible until all overlays close.
+  CHECK(hider.PushOverlay() == kShow);
+  CHECK(hider.overlay_depth() == 1);
+  CHECK(hider.PushOverlay() == std::nullopt);
+  CHECK(hider.overlay_depth() == 2);
+  CHECK(hider.PopOverlay() == std::nullopt);
+  CHECK(hider.overlay_open());
+  CHECK(hider.visible());
+  CHECK(hider.PopOverlay() == kHide);
+  CHECK(!hider.overlay_open());
+  CHECK(!hider.visible());
 
   CHECK(hider.MouseMoved() == kShow);
   CHECK(hider.SetOverlayOpen(true) == std::nullopt);
   CHECK(hider.SetOverlayOpen(false) == std::nullopt);
   CHECK(hider.visible());
+}
+
+void TestControllerHysteresis() {
+  using namespace rex::hid;
+  ControllerActivityFilter filter;
+  // Crosses deadzone once -> fires.
+  CHECK(filter.Update(Pad(0, kThumbDeadzone, 0, 0, 0)));
+  // Drift hovering just below/above deadzone stays latched above release threshold -> no repeated fire.
+  for (int i = 0; i < 10; ++i) {
+    CHECK(!filter.Update(Pad(0, kThumbDeadzone - 1, 0, 0, 0)));
+    CHECK(!filter.Update(Pad(0, kThumbReleaseDeadzone, 0, 0, 0)));
+    CHECK(!filter.Update(Pad(0, kThumbDeadzone + 10, 0, 0, 0)));
+  }
+  // Drops cleanly below release threshold -> disarms, then re-crossing fires once.
+  CHECK(!filter.Update(Pad(0, kThumbReleaseDeadzone - 1, 0, 0, 0)));
+  CHECK(filter.Update(Pad(0, kThumbDeadzone, 0, 0, 0)));
+
+  // Same hysteresis for triggers.
+  CHECK(filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold, 0)));
+  for (int i = 0; i < 10; ++i) {
+    CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold - 1, 0)));
+    CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerReleaseThreshold, 0)));
+    CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold + 2, 0)));
+  }
+  CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerReleaseThreshold - 1, 0)));
+  CHECK(filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold, 0)));
 }
 
 void TestMouseMotion() {
@@ -116,21 +159,21 @@ void TestFocus() {
 }
 
 void TestControllerButtons() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   CHECK(!filter.Update(Pad()));
-  CHECK(filter.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(!filter.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(filter.Update(Pad(X_INPUT_GAMEPAD_A | X_INPUT_GAMEPAD_B)));
-  CHECK(!filter.Update(Pad(X_INPUT_GAMEPAD_B)));
-  CHECK(filter.Update(Pad(X_INPUT_GAMEPAD_B | X_INPUT_GAMEPAD_DPAD_UP)));
-  CHECK(!filter.Update(Pad(X_INPUT_GAMEPAD_B | X_INPUT_GAMEPAD_DPAD_UP)));
-  CHECK(filter.Update(Pad(X_INPUT_GAMEPAD_DPAD_LEFT)));
+  CHECK(filter.Update(Pad(kPadA)));
+  CHECK(!filter.Update(Pad(kPadA)));
+  CHECK(filter.Update(Pad(kPadA | kPadB)));
+  CHECK(!filter.Update(Pad(kPadB)));
+  CHECK(filter.Update(Pad(kPadB | kPadDPadUp)));
+  CHECK(!filter.Update(Pad(kPadB | kPadDPadUp)));
+  CHECK(filter.Update(Pad(kPadDPadLeft)));
   CHECK(!filter.Update(Pad()));
 }
 
 void TestControllerSticks() {
-  using namespace rex::input;
+  using namespace rex::hid;
   const auto axis_pad = [](int axis, int16_t value) {
     switch (axis) {
       case 0:
@@ -158,7 +201,7 @@ void TestControllerSticks() {
 }
 
 void TestControllerTriggers() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   CHECK(!filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold - 1, kTriggerThreshold - 1)));
   CHECK(filter.Update(Pad(0, 0, 0, 0, 0, kTriggerThreshold, 0)));
@@ -169,7 +212,7 @@ void TestControllerTriggers() {
 }
 
 void TestControllerDrift() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   for (int16_t value : {0, 100, -100, 1000, -1000, kThumbDeadzone - 1, -(kThumbDeadzone - 1), 0}) {
     CHECK(!filter.Update(Pad(0, value, 0, 0, 0)));
@@ -177,7 +220,7 @@ void TestControllerDrift() {
 }
 
 void TestCaptureNoise() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter filter;
   bool captured = true;
   if (filter.Update(Pad(0, kThumbDeadzone - 1, 0, 0, 0))) {
@@ -191,16 +234,16 @@ void TestCaptureNoise() {
 }
 
 void TestControllerDevicesAreIndependent() {
-  using namespace rex::input;
+  using namespace rex::hid;
   ControllerActivityFilter first;
   ControllerActivityFilter second;
-  CHECK(first.Update(Pad(X_INPUT_GAMEPAD_A)));
+  CHECK(first.Update(Pad(kPadA)));
   CHECK(!second.Update(Pad()));
-  CHECK(!first.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(second.Update(Pad(X_INPUT_GAMEPAD_B)));
-  CHECK(!first.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(!second.Update(Pad(X_INPUT_GAMEPAD_B)));
-  CHECK(first.Update(Pad(X_INPUT_GAMEPAD_X)));
+  CHECK(!first.Update(Pad(kPadA)));
+  CHECK(second.Update(Pad(kPadB)));
+  CHECK(!first.Update(Pad(kPadA)));
+  CHECK(!second.Update(Pad(kPadB)));
+  CHECK(first.Update(Pad(kPadX)));
 }
 
 void TestMouseLookPolicy() {
@@ -235,32 +278,34 @@ void TestWindowModes() {
 
 void TestCursorWiring() {
   const std::string host = ReadSource("window_host.cpp");
-  CHECK(Has(host, "void OnMouseMove(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "void OnMouseDown(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "void OnMouseWheel(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "MouseMotionIsActivity(e.dx(), e.dy())"));
+  CHECK(Has(host, "class WindowHost final : public rex::ui::IUIEventListener"));
+  CHECK(Has(host, "void OnInputEvent(rex::InputEvent& e) override"));
+  CHECK(Has(host, "void OnUIEvent(const rex::ui::UIEvent& event) override"));
+  CHECK(Has(host, "case Type::kMotion:"));
+  CHECK(Has(host, "case Type::kButtonDown:"));
+  CHECK(Has(host, "case Type::kWheel:"));
+  CHECK(Has(host, "MouseMotionIsActivity(dx, dy)"));
   CHECK(Has(host, "cursor_.last_device()"));
-  CHECK(Has(host, "void OnKeyDown(rex::ui::KeyEvent& e) override"));
-  CHECK(Has(host, "void OnLostFocus(rex::ui::UISetupEvent&) override"));
-  CHECK(Has(host, "void OnGotFocus(rex::ui::UISetupEvent&) override"));
-  CHECK(Has(host, "SetInputActivityCallback(OnControllerActivity)"));
+  CHECK(Has(host, "case Type::kKeyDown:"));
+  CHECK(Has(host, "case Type::kFocus:"));
+  CHECK(Has(host, "case Type::kClosing:"));
+  CHECK(Has(host, "SetInputActivityCallback([this]"));
+  CHECK(Has(host, "SetInputActivityCallback(nullptr)"));
   CHECK(Has(host, "MouseLookOwnsCursor"));
   CHECK(Has(host, "synthetic"));
   CHECK(Has(host, "mnk_mode"));
   CHECK(Has(host, "mnk_mouse"));
-  CHECK(Has(host, "IsMouseLookActive"));
-  CHECK(Has(host, "CreateCursorSync"));
+  CHECK(Has(host, "mouse_look::IsActive()"));
+  CHECK(Has(host, "SetPointerMode(wanted)"));
+  CHECK(Has(host, "ui_->GetImGuiIO().WantCaptureMouse"));
 
-  const std::string update = Between(host, "void UpdateCursor()", "void NoteMouse");
+  const std::string update = Between(host, "void UpdateCursor()", "void OnKeyDown");
   const size_t look = update.find("MouseLookOwnsCursor");
-  const size_t set = update.find("SetCursorVisibility");
+  const size_t set = update.find("SetPointerMode");
   CHECK(look != std::string::npos && set != std::string::npos && look < set);
 
   const std::string app = ReadSource("crackdown_app.h");
   CHECK(Has(app, "AttachWindowHost("));
-  CHECK(Has(app, "WantCaptureMouse"));
-  CHECK(Has(app, "CreateCursorSync(imgui_drawer())"));
-  CHECK(Has(app, "SetCursorOverlayOpen(launcher_open_)"));
   CHECK(Has(app, "SetCursorOverlayOpen(true)"));
   CHECK(Has(app, "SetCursorOverlayOpen(false)"));
   CHECK(Has(app, "DetachWindowHost();"));
@@ -291,8 +336,9 @@ void TestInputActivityPatch() {
   CHECK(Has(patch, "NotifyInputActivity"));
   CHECK(Has(patch, "std::memcmp"));
   CHECK(Has(patch, "bool synthetic"));
-  CHECK(Has(patch, "g_input_activity_callback(id, synthetic, gamepad)"));
-  CHECK(Has(patch, "NotifyInputActivity(id, info && info->synthetic, state.gamepad)"));
+  CHECK(Has(patch, "callback(pending.device, pending.synthetic, pending.state)"));
+  CHECK(Has(patch, "device && device->synthetic, result->state"));
+  CHECK(Has(patch, "NotifyInputActivity(activity)"));
 }
 
 }  // namespace
@@ -306,6 +352,7 @@ int main() {
   TestControllerSticks();
   TestControllerTriggers();
   TestControllerDrift();
+  TestControllerHysteresis();
   TestCaptureNoise();
   TestControllerDevicesAreIndependent();
   TestMouseLookPolicy();

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 // Building a sharper font atlas: Crackdown_Font.abc metrics, DDS read/write with a BC3 encoder, and resampling.
@@ -74,6 +75,10 @@ inline Rect GlyphRect(const GlyphRecord& glyph) { return {glyph.x0, glyph.y0, gl
 // Whether every glyph rect lies inside a width x height atlas.
 bool GlyphRectsFit(const FontMetrics& metrics, uint32_t width, uint32_t height);
 
+// Why replacing the 40 button glyphs would damage text, or an empty string when it is safe: each button char needs a
+// record of its own that no other char uses, and no other glyph may draw inside a button's atlas rect.
+std::string ButtonGlyphConflict(const FontMetrics& metrics);
+
 // ---- Block compression ----
 
 enum class BlockFormat { kBc1, kBc2, kBc3 };  // DXT1, DXT3, DXT5
@@ -111,5 +116,10 @@ Image Resample(const Image& src, Rect src_rect, uint32_t out_width, uint32_t out
 // Clears dst_rect to transparent black, then draws src_rect into it as large as fits with its aspect ratio kept,
 // centered. False (dst untouched) when a rect is empty or outside its image.
 bool PasteFit(Image& dst, Rect dst_rect, const Image& src, Rect src_rect);
+
+// Why an installed font would draw wrong glyphs, or an empty string when its metrics, texture size, mip chain and glyph
+// rects agree with a source atlas of source_width x source_height scaled by `scale`.
+std::string InstalledFontIssue(std::span<const uint8_t> abc, std::span<const uint8_t> dds, uint32_t source_width,
+                               uint32_t source_height, uint32_t scale);
 
 }  // namespace crackdown::font_atlas

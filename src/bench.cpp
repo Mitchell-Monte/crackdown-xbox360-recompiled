@@ -25,17 +25,9 @@
 #include <windows.h>
 #endif
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
+#include "settings.h"
 
-REXCVAR_DEFINE_INT32(crackdown_bench_seconds, 0, "Crackdown",
-                     "Testing: automated benchmark length in seconds once in the world (0 off; needs "
-                     "crackdown_test_autocoop to reach the world)");
-REXCVAR_DEFINE_INT32(crackdown_bench_warmup, 20, "Crackdown", "Testing: benchmark warm-up seconds before recording");
-REXCVAR_DEFINE_STRING(crackdown_bench_out, "bench_result.txt", "Crackdown", "Testing: benchmark summary file");
-REXCVAR_DEFINE_INT32(crackdown_bench_teleport_every, 20, "Crackdown", "Testing: repeat the bench teleport every N seconds (0 once)");
-REXCVAR_DEFINE_STRING(crackdown_bench_teleport, "", "Crackdown",
-                      "Testing: x,y,z the player is moved to when the benchmark starts (empty: stay)");
 
 #if defined(CRACKDOWN_PGO_GENERATE)
 extern "C" int __llvm_profile_write_file(void);
@@ -89,7 +81,7 @@ double Percentile(std::vector<double> v, double p) {
 
 void Finish() {
   g_done = true;
-  const std::string out = REXCVAR_GET(crackdown_bench_out);
+  const std::string out = crackdown::Settings().bench_out.Get();
   ProfilerStop(out + ".profile.txt");
   std::vector<double> iv, wk;
   double total = 0;
@@ -154,34 +146,34 @@ void Finish() {
 bool BenchTakeTeleport(float out[3]) {
   static int last = -1;
   if (!g_started || g_done) return false;
-  const int every = REXCVAR_GET(crackdown_bench_teleport_every);
+  const int every = crackdown::Settings().bench_teleport_every.Get();
   const int slot = every > 0 ? int(Seconds(g_start, Clock::now()) / every) : 0;
   if (slot == last) return false;
   last = slot;
-  const std::string s = REXCVAR_GET(crackdown_bench_teleport);
+  const std::string s = crackdown::Settings().bench_teleport.Get();
   return !s.empty() && std::sscanf(s.c_str(), "%f,%f,%f", &out[0], &out[1], &out[2]) == 3;
 }
 
-bool BenchRunning() { return REXCVAR_GET(crackdown_bench_seconds) > 0 && g_started && !g_done; }
+bool BenchRunning() { return crackdown::Settings().bench_seconds.Get() > 0 && g_started && !g_done; }
 
 // Called from the main loop with the time the frame's body took.
 void BenchFrame(double work_ms) {
-  if (REXCVAR_GET(crackdown_bench_seconds) <= 0 || g_done) return;
+  if (crackdown::Settings().bench_seconds.Get() <= 0 || g_done) return;
   const Clock::time_point now = Clock::now();
   if (!g_started) {
     if (!AutoCoopFinished()) return;
     g_started = true;
     g_start = now;
     g_last_frame = now;
-    REXLOG_INFO("[BENCH] in the world: warm-up {} s, then {} s recorded", REXCVAR_GET(crackdown_bench_warmup),
-                REXCVAR_GET(crackdown_bench_seconds));
+    REXLOG_INFO("[BENCH] in the world: warm-up {} s, then {} s recorded", crackdown::Settings().bench_warmup.Get(),
+                crackdown::Settings().bench_seconds.Get());
     return;
   }
   const double t = Seconds(g_start, now);
   const double interval = Seconds(g_last_frame, now) * 1000.0;
   const Clock::time_point frame_start = g_last_frame;
   g_last_frame = now;
-  const double warm = REXCVAR_GET(crackdown_bench_warmup);
+  const double warm = crackdown::Settings().bench_warmup.Get();
   if (int(t / 15.0) != g_pos_logged) {
     g_pos_logged = int(t / 15.0);
     LogPosition(std::to_string(int(t)).c_str());
@@ -193,7 +185,7 @@ void BenchFrame(double work_ms) {
   }
   g_samples.push_back({interval, work_ms});
   if (interval > 40.0) ProfilerSpike(frame_start, now);
-  if (t >= warm + REXCVAR_GET(crackdown_bench_seconds)) Finish();
+  if (t >= warm + crackdown::Settings().bench_seconds.Get()) Finish();
 }
 
 // The scripted pad while the benchmark runs: time-based so it plays the same at any frame rate.

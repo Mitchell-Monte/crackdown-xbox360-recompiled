@@ -19,8 +19,10 @@
 #include <windows.h>
 #endif
 
+#include "content_catalog.h"
 #include "content_fs.h"
 #include "game_manifest.h"
+#include "install_ownership.h"
 #include "sha256.h"
 #include "xdvdfs.h"
 
@@ -302,8 +304,9 @@ class Installer {
   InstallResult Run() {
     using Step = InstallResult (Installer::*)();
     for (const Step step : {&Installer::ResolveTarget, &Installer::OpenSource, &Installer::CheckOverlap,
-                            &Installer::CheckTarget, &Installer::PlanFiles, &Installer::ClearWorkFolders,
-                            &Installer::CheckSpace, &Installer::Stage, &Installer::Verify, &Installer::Swap}) {
+                            &Installer::CheckTarget, &Installer::CheckOwnership, &Installer::PlanFiles,
+                            &Installer::ClearWorkFolders, &Installer::CheckSpace, &Installer::Stage,
+                            &Installer::Verify, &Installer::Swap}) {
       if (InstallResult result = (this->*step)(); !result.ok()) {
         return result;
       }
@@ -316,6 +319,7 @@ class Installer {
   InstallResult OpenSource();
   InstallResult CheckOverlap();
   InstallResult CheckTarget();
+  InstallResult CheckOwnership();
   InstallResult PlanFiles();
   InstallResult ClearWorkFolders();
   InstallResult CheckSpace();
@@ -428,6 +432,17 @@ InstallResult Installer::CheckTarget() {
   }
   if (ContainsLink(paths_.target)) {
     return Failure(InstallStatus::kUnsafeTarget, "the game folder contains links");
+  }
+  return {};
+}
+
+// A directory name is never trusted: refuse to replace another game's content or an ambiguous
+// folder. Enforced here, at the production installer boundary, so direct InstallGame calls cannot
+// bypass it. The ownership marker is written later, by the launcher, after a verified install.
+InstallResult Installer::CheckOwnership() {
+  const OwnershipResult ownership = ValidateDestinationOwnership(paths_.target, content::kTitleId);
+  if (!ownership.can_replace()) {
+    return Failure(InstallStatus::kForeignFolder, ownership.detail);
   }
   return {};
 }
@@ -597,6 +612,12 @@ InstallResult Installer::Swap() {
   if (!Report(kPhaseFinishing, total_bytes_)) {
     return Failure(InstallStatus::kCancelled);
   }
+  // Revalidate ownership right before the destructive renames: the destination may have changed
+  // while the copy was being staged.
+  const OwnershipResult ownership = ValidateDestinationOwnership(paths_.target, content::kTitleId);
+  if (!ownership.can_replace()) {
+    return Failure(InstallStatus::kForeignFolder, ownership.detail);
+  }
   const bool had_previous = !IsAbsent(paths_.target);
   std::error_code error;
   if (had_previous && !RenameWithRetry(paths_.target, paths_.backup, ops_, error)) {
@@ -677,6 +698,27 @@ GameFiles CheckGameFiles(const fs::path& game_dir, const GameDescriptor& game) {
     }
   }
   return {GameFiles::kReady, {}};
+}
+
+std::optional<fs::path> FindGameFile(const fs::path& root, std::string_view relative) {
+  return FindFile(root, relative);
+}
+
+std::string MissingLanguageFile(const fs::path& game_dir, std::string_view language, const GameDescriptor& game) {
+  const std::string prefix = "Local/" + std::string(language) + "/";
+  std::error_code ec;
+  bool listed = false;
+  for (const GameDescriptor::File& required : game.required_files) {
+    if (required.path.size() <= prefix.size() || required.path.compare(0, prefix.size(), prefix) != 0) {
+      continue;
+    }
+    listed = true;
+    const std::optional<fs::path> file = FindFile(game_dir, required.path);
+    if (!file || fs::file_size(*file, ec) != required.size || ec) {
+      return required.path;
+    }
+  }
+  return listed ? std::string() : prefix;
 }
 
 InstallResult InstallGame(const fs::path& source, const fs::path& game_dir, const InstallHooks& hooks,

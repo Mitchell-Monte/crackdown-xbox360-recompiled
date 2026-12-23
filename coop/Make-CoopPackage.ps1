@@ -22,12 +22,15 @@ $a = Join-Path $stage 'A'
 New-Item -ItemType Directory -Force $a, (Join-Path $a 'licenses') | Out-Null
 
 # Program files for copy A. Setup Co-op.bat makes B from A on the player's PC.
-foreach ($item in 'crackdown.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'amd_fidelityfx_dx12.dll', 'trg-updater.exe',
-    'crackdown.toml', 'glyphs', 'assets') {
+. (Join-Path $repo 'tools\build-common.ps1')
+. (Join-Path $repo 'tools\rexruntime-patch.ps1')
+$runtime = @(Get-RexglueStagedNames 'Release' (Get-RexglueLayout $repo 'Release'))
+foreach ($item in @('crackdown.exe', 'trg-updater.exe') + $runtime + @('crackdown.toml', 'glyphs', 'assets')) {
   $source = Join-Path $Build $item
   if (-not (Test-Path $source)) { throw "Missing in the build: $source" }
   Copy-Item $source (Join-Path $a $item) -Recurse -Force
 }
+Copy-Item (Join-Path $repo 'packaging\fonts') (Join-Path $a 'fonts') -Recurse -Force
 Copy-Item (Join-Path $repo 'LICENSE') $a
 Copy-Item (Join-Path $repo 'packaging\licenses\*') (Join-Path $a 'licenses')
 $readme = [IO.File]::ReadAllText((Join-Path $repo 'packaging\README.txt')).Replace('@VERSION@', $Version)
@@ -36,7 +39,7 @@ $readme = [IO.File]::ReadAllText((Join-Path $repo 'packaging\README.txt')).Repla
 
 # Launcher scripts and docs.
 $scripts = 'Start Co-op.bat', 'Start Split Screen.bat', 'Start Solo.bat', 'Relaunch Co-op.bat', 'Co-op Settings.bat',
-  'Co-op Settings.ps1', 'Setup Co-op.bat', 'Setup-Coop.ps1', 'Start-Crackdown.ps1', 'HOW TO PLAY.txt'
+  'Co-op Settings.ps1', 'Setup Co-op.bat', 'Setup-Coop.ps1', 'CoopToml.ps1', 'Start-Crackdown.ps1', 'HOW TO PLAY.txt'
 foreach ($item in $scripts) { Copy-Item (Join-Path $coop $item) (Join-Path $stage $item) -Force }
 [IO.File]::WriteAllText((Join-Path $stage 'launcher.ini'), "players = 2`r`nscreen = two`r`ntraffic = 100`r`ncars = 128`r`nsplit_cores = 0`r`n",
   (New-Object Text.UTF8Encoding $false))

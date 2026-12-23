@@ -27,29 +27,18 @@
 #include <windows.h>
 #endif
 
-#include <fmt/format.h>
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc.h>
+#include <format>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/context.h>
 
 #include "cheat_hooks.h"
 #include "guest_hooks.h"
 #include "guest_layout.h"
 #include "guest_memory.h"
+#include "settings.h"
 
-REXCVAR_DEFINE_BOOL(crackdown_coop_resync, true, "Crackdown",
-                    "Co-op: each copy keeps the other copy's player in step with that copy's own simulation");
-REXCVAR_DEFINE_BOOL(crackdown_coop_test_ammo, false, "Crackdown",
-                    "Testing: in co-op both players' held weapons refill every second, on the same step on both copies");
-REXCVAR_DEFINE_INT32(crackdown_coop_resync_test_tick, 0, "Crackdown",
-                     "Testing: on this tick copy A turns its copy of player 2 by 0.3 rad (a forced desync)");
 
-REXCVAR_DEFINE_BOOL(crackdown_coop_reseat, false, "Crackdown",
-                    "Co-op: re-seat the other copy's player in the physics world when fixes stop sticking");
-REXCVAR_DEFINE_BOOL(crackdown_coop_sync_lockon, true, "Crackdown",
-                    "Co-op: the other copy's player locks on to what its owner locked on to");
 
-REXCVAR_DECLARE(bool, crackdown_coop_diag);  // checksum_diag.cpp
 
 namespace crackdown {
 uint32_t CoopPlayerCharacter(uint8_t* base, int player);                                      // crowd_capacity.cpp
@@ -126,7 +115,7 @@ void RecordTargets(uint8_t* base, uint32_t tick) {
 
 void DumpTargets(uint32_t key) {
   g_tdumped = true;
-  if (FILE* f = std::fopen(fmt::format("logs/targetring_{}.bin", key).c_str(), "wb")) {
+  if (FILE* f = std::fopen(std::format("logs/targetring_{}.bin", key).c_str(), "wb")) {
     for (uint32_t i = 0; i < kTargetTicks; ++i) {
       std::fwrite(&g_tring_tick[i], 4, 1, f);
       std::fwrite(g_tring.data() + size_t(i) * 2 * kTargetBytes, 1, 2 * kTargetBytes, f);
@@ -341,9 +330,9 @@ void CoopResyncStep(PPCContext& ctx, uint8_t* base, uint32_t tick) {
   static bool once = false;
   if (!once) {
     once = true;
-    REXLOG_INFO("[RESYNC] first co-op step at tick {} (resync {})", tick, REXCVAR_GET(crackdown_coop_resync));
+    REXLOG_INFO("[RESYNC] first co-op step at tick {} (resync {})", tick, crackdown::Settings().coop_resync.Get());
   }
-  if (!REXCVAR_GET(crackdown_coop_resync) || !Map()) return;
+  if (!crackdown::Settings().coop_resync.Get() || !Map()) return;
   const int local = LocalPlayer(base);
   if (local < 0) return;
   if (local != g_local) {
@@ -358,7 +347,7 @@ void CoopResyncStep(PPCContext& ctx, uint8_t* base, uint32_t tick) {
     return;
   Publish(base, local, tick, own_character, own_body);
   ++g_steps;
-  const bool diag = REXCVAR_GET(crackdown_coop_diag);
+  const bool diag = crackdown::Settings().coop_diag.Get();
   if (diag) RecordTargets(base, tick);
   if (const uint32_t want = g_shared->dump_tick.load(std::memory_order_acquire); diag && !g_tdumped && want && tick >= want &&
                                                                                   tick < want + kTargetTicks)
@@ -394,14 +383,14 @@ void CoopResyncStep(PPCContext& ctx, uint8_t* base, uint32_t tick) {
       for (uint32_t v = 0; v < kVectors.size(); ++v) {
         for (uint32_t i = 0; i < 4; ++i) {
           const uint32_t k = v * 4 + i;
-          if (mine.words[k] != theirs.words[k]) what += fmt::format(" +{}:{:.5g}>{:.5g}", kVectors[v] + 4 * i, F(mine.words[k]), F(theirs.words[k]));
+          if (mine.words[k] != theirs.words[k]) what += std::format(" +{}:{:.5g}>{:.5g}", kVectors[v] + 4 * i, F(mine.words[k]), F(theirs.words[k]));
         }
       }
       if (pos_diff)
-        what += fmt::format(" position {:.4f},{:.4f},{:.4f}>{:.4f},{:.4f},{:.4f}", mine.pos[0], mine.pos[1], mine.pos[2],
+        what += std::format(" position {:.4f},{:.4f},{:.4f}>{:.4f},{:.4f},{:.4f}", mine.pos[0], mine.pos[1], mine.pos[2],
                             theirs.pos[0], theirs.pos[1], theirs.pos[2]);
       if (rot_diff)
-        what += fmt::format(" forward {:.4f},{:.4f}>{:.4f},{:.4f}", mine.rot[2][0], mine.rot[2][2], theirs.rot[2][0],
+        what += std::format(" forward {:.4f},{:.4f}>{:.4f},{:.4f}", mine.rot[2][0], mine.rot[2][2], theirs.rot[2][0],
                             theirs.rot[2][2]);
       REXLOG_WARN("[RESYNC] tick {}: player {} differed from its owner, fixed:{}", tick, remote + 1, what);
     }
@@ -411,7 +400,7 @@ void CoopResyncStep(PPCContext& ctx, uint8_t* base, uint32_t tick) {
     // (soak 28: after a forced turn, player 2's ground-contact state at +6432/+6532 and the state words +6504..+6512
     // differed, so each fix was undone the next step). SetPosition takes the body out of the physics world and puts it
     // back, which makes the game work out its contact state again; that re-seat is done once per run of fixes.
-    if (++g_fix_run == kReseatAfter && REXCVAR_GET(crackdown_coop_reseat)) {
+    if (++g_fix_run == kReseatAfter && crackdown::Settings().coop_reseat.Get()) {
       CoopSetCharacterPosition(ctx, base, other_character, theirs.pos);
       ++g_reseats;
       if (g_reseats <= 20 || g_reseats % 100 == 0)
@@ -423,7 +412,7 @@ void CoopResyncStep(PPCContext& ctx, uint8_t* base, uint32_t tick) {
   } else {
     g_fix_run = 0;
   }
-  if (REXCVAR_GET(crackdown_coop_sync_lockon)) SyncLockOn(ctx, base, other_character, theirs);
+  if (crackdown::Settings().coop_sync_lockon.Get()) SyncLockOn(ctx, base, other_character, theirs);
   const int64_t now = NowMs();
   if (now - g_last_summary >= 60000) {
     g_last_summary = now;
@@ -437,10 +426,10 @@ void CoopResyncStep(PPCContext& ctx, uint8_t* base, uint32_t tick) {
 // Testing: after the checksum of the test tick, copy A (player 1's owner) turns its copy of player 2, a desync the
 // resync must undo on the next step; 300 ticks later it moves player 2 half a metre (the position path).
 void CoopResyncTest(PPCContext& ctx, uint8_t* base, uint32_t tick) {
-  if (REXCVAR_GET(crackdown_coop_test_ammo) && tick % 30 == 0) {
+  if (crackdown::Settings().coop_test_ammo.Get() && tick % 30 == 0) {
     for (int p = 0; p < 2; ++p) cheats::RefillCharacterWeapons(base, CoopPlayerCharacter(base, p));
   }
-  const int32_t at = REXCVAR_GET(crackdown_coop_resync_test_tick);
+  const int32_t at = crackdown::Settings().coop_resync_test_tick.Get();
   if (at <= 0 || g_local != 0) return;
   const uint32_t body = CoopPlayerBody(base, 1);
   if (!guest::Plausible(body)) return;
@@ -469,12 +458,10 @@ void CoopResyncTest(PPCContext& ctx, uint8_t* base, uint32_t tick) {
 // its own local player's viewer, so when the players split up each copy demoted the other copy's player, which then
 // simulated differently there; the resync corrected it every step until the players met again (soak 17/18, the
 // "knocked down on one copy" state; soak 21/22 traced it). Player characters skip the demotion in co-op.
-REXCVAR_DEFINE_BOOL(crackdown_coop_keep_players_active, true, "Crackdown",
-                    "Co-op: never put a player character to sleep for being far from this copy's camera");
 
 void crackdown::hooks::SimLevelDemote(PPCContext& ctx, uint8_t* base, GuestFunction original) {
   const uint32_t entity = ctx.r4.u32;
-  if (REXCVAR_GET(crackdown_coop_keep_players_active) && guest::Load32(base, crackdown::Layout().coop_session) != 0 &&
+  if (crackdown::Settings().coop_keep_players_active.Get() && guest::Load32(base, crackdown::Layout().coop_session) != 0 &&
       entity != 0) {
     for (int p = 0; p < 2; ++p) {
       if (crackdown::CoopPlayerCharacter(base, p) != entity) continue;

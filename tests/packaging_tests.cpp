@@ -58,8 +58,8 @@ void TestAppImageCarriesOneExecutable() {
     executables += !leaf.empty() && leaf.find('/') == std::string::npos && leaf.find('.') == std::string::npos;
   }
   CHECK(executables == 1);
-  CHECK(expected.count("usr/bin/librexruntime.so"));
-  CHECK(expected.count("usr/bin/librexgpu-xenos.so"));
+  CHECK(Has(script, "RUNTIME_LIBS"));
+  CHECK(Has(script, "$(printf 'usr/bin/%s\\n' \"${RUNTIME_LIBS[@]}\")"));
   for (const std::string& entry : expected) {
     const std::string lower = [&] {
       std::string out = entry;
@@ -74,20 +74,22 @@ void TestAppImageCarriesOneExecutable() {
     CHECK(!Has(lower, ".header"));
     CHECK(!Has(lower, "4d5307dc"));
   }
-  CHECK(Has(script, "for f in crackdown librexruntime.so librexgpu-xenos.so crackdown.toml"));
+  CHECK(Has(script, "for f in crackdown \"${RUNTIME_LIBS[@]}\" crackdown.toml"));
   CHECK(Has(script, "strip --strip-unneeded \"$APPDIR/usr/bin/crackdown\"\n"));
   CHECK(Has(script, "check-guest-code.sh\" \"$ROOT\" tu6"));
   CHECK(Has(script, "readelf -d \"$APPDIR/usr/bin/crackdown\" | grep -q 'R.*PATH"));
-  CHECK(Has(script, "for f in usr/bin/crackdown usr/bin/librexruntime.so"));
+  CHECK(Has(script, "for f in usr/bin/crackdown \"${RUNTIME_LIBS[@]/#/usr/bin/}\""));
   // Nothing but the retired name is left of the second executable; the scanner refuses it.
-  CHECK(Has(script, "crackdown_tu6 | crackdown_tu6.exe | save-versions | .switch-* |"));
+  CHECK(Has(Read("tools/check-appdir-files.sh"), "crackdown_tu6 | crackdown_tu6.exe | save-versions | .switch-* |"));
   CHECK(!Has(script, "$BIN/crackdown_tu6"));
   CHECK(!Has(script, "usr/bin/crackdown_tu6\n"));
 }
 
 void TestAppImageScannerStillRefusesGameData() {
   std::printf("the AppImage scanner refuses the files the update and DLC installers write\n");
-  const std::string script = Read("tools/package-linux.sh");
+  const std::string script = Read("tools/check-appdir-files.sh");
+  CHECK(Has(Read("tools/package-linux.sh"), "bash \"$ROOT/tools/check-appdir-files.sh\" \"$APPDIR\""));
+  CHECK(!Has(Read("tools/package-linux.sh"), "forbidden name"));
   for (const char* name : {"default.xex", "default.xexp", "gamestrings_dlc.str", "title_update", "dlc-install-temp", "user_data",
                            "4d5307dc"}) {
     CHECK(Has(script, std::string(name) + " |"));
@@ -112,9 +114,13 @@ void TestWindowsPackageCarriesOneExecutable() {
   const std::string script = Read("tools/package-release.ps1");
   CHECK(Has(script, "$RequiredRootFiles = @('crackdown.exe', 'trg-updater.exe'"));
   CHECK(Has(script, "$ForbiddenNames = @('crackdown_tu6.exe', 'save-versions',"));
-  CHECK(Has(script, "'.switch-*')"));
+  CHECK(Has(script, "'.switch-*'"));
+  CHECK(Has(script, "'VkLayer_*'"));
+  CHECK(Has(script, "'renderdoc*'"));
   CHECK(Has(Read("tools/test-release-check.ps1"), "'save snapshots'"));
-  CHECK(Has(script, "foreach ($leaf in @('crackdown.exe', 'trg-updater.exe', 'rexruntime.dll'"));
+  CHECK(Has(script, "foreach ($leaf in @('crackdown.exe', 'crackdown.toml') + $RuntimeFiles)"));
+  CHECK(Has(script, "$Updater = Join-Path $UpdaterBuild 'trg-updater.exe'"));
+  CHECK(Has(script, "Copy-Item -LiteralPath $Updater $Stage"));
   CHECK(!Has(script, "Copy-Item (Join-Path $ReleaseBuild 'crackdown_tu6.exe')"));
   CHECK(Has(Read("tools/test-release-check.ps1"), "'second executable' = 'crackdown_tu6.exe'"));
   CHECK(Has(Read("tools/build.ps1"), "foreach ($name in @('crackdown.exe', 'crackdown.toml')"));
@@ -174,7 +180,7 @@ void TestPersistentContentIsOutsideTheProgramFolder() {
     CHECK(!Has(text, "getenv"));
   }
   const std::string app = Read("src/crackdown_app.h");
-  CHECK(Has(app, "paths.update_data_root = crackdown::TitleUpdateFolder(paths.user_data_root);"));
+  CHECK(Has(app, "update_root.SetText(") && Has(app, "crackdown::TitleUpdateFolder(user_root)"));
   CHECK(!Has(app, "game_data_root = crackdown::TitleUpdateFolder"));
 }
 
@@ -185,6 +191,26 @@ void TestRelaunchStillStartsTheAppImage() {
   const std::string platform = Read("src/platform.cpp");
   CHECK(Has(platform, "MakeRelaunchCommand(std::move(args), std::getenv(\"APPIMAGE\"), self, extra)"));
   CHECK(Has(platform, "posix_spawn(&pid, command->executable.c_str(), nullptr, nullptr, argv.data(), environ)"));
+}
+
+void TestShippedConfigIsReadFromTheProgramFiles() {
+  std::printf("the shipped crackdown.toml is read beside the executable, inside the AppImage's mount\n");
+  const std::string platform = Read("src/platform.cpp");
+  CHECK(Has(platform, "return rex::platform::GetExecutableFolder() / \"crackdown.toml\";"));
+  const std::string app = Read("src/crackdown_app.h");
+  CHECK(Has(app, "shipped_config_ = crackdown::ShippedConfigFile();"));
+  CHECK(!Has(app, "port_folder / \"crackdown.toml\""));
+  const std::string package = Read("tools/package-linux.sh");
+  CHECK(Has(package, "cp \"$BIN/crackdown\" \"$BIN/crackdown.toml\" \"$APPDIR/usr/bin/\""));
+}
+
+void TestLauncherFindsTheAppImageLicenses() {
+  std::printf("the launcher's Licenses row finds the notices the AppImage ships in usr/share/doc/crackdown\n");
+  const std::string package = Read("tools/package-linux.sh");
+  CHECK(Has(package, "DOC=\"$APPDIR/usr/share/doc/crackdown\""));
+  CHECK(Has(package, "\"$ROOT/packaging/licenses/THIRD-PARTY-LICENSES.txt\""));
+  const std::string launcher = Read("src/launcher.cpp");
+  CHECK(Has(launcher, "exe_dir.parent_path() / \"share\" / \"doc\" / \"crackdown\" / \"THIRD-PARTY-LICENSES.txt\""));
 }
 
 void TestGuestSwitchRelaunchesTheSameProgram() {
@@ -224,6 +250,8 @@ int main() {
   TestBothGuestsLinkIntoOneExecutable();
   TestPersistentContentIsOutsideTheProgramFolder();
   TestRelaunchStillStartsTheAppImage();
+  TestShippedConfigIsReadFromTheProgramFiles();
+  TestLauncherFindsTheAppImageLicenses();
   TestGuestSwitchRelaunchesTheSameProgram();
   TestGuestNamesKeepTheirCase();
   return check::Finish("packaging_tests");

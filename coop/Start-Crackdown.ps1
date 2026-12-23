@@ -1,12 +1,14 @@
 # Starts Crackdown for 1 or 2 players.
 #   1 player : copy A only, on Player 1's monitor, controller 1.
-#   2 players: copy A (host, controller 1) and copy B (join, controller 2), linked by System Link.
+#   2 players: copy A (host, controller 1) and copy B (join, controller 2), linked by the game's Local Network (System Link) co-op.
 #     Screen "two"  : A on Player 1's monitor, B on Player 2's.
 #     Screen "split": both on Player 1's monitor, A on the top half and B on the bottom half (32:9 picture each).
 # Monitors (p1_monitor, p2_monitor), fullscreen or window size (display) and sharpness (render_scale) come from
 # launcher.ini too. Fullscreen picks the picture shape (16:9, 16:10, 21:9, 32:9) closest to the monitor's.
 # Choices are kept in launcher.ini (edited by "Co-op Settings.bat"); the switches below override them for one start.
 # Traffic (launcher.ini traffic) goes to both copies; the co-op resync keeps the players in step at any density.
+# Co-op frame rate (launcher.ini coop_fps = 30 or 60, 30 when absent): given to both copies on the command line, so the
+# saved frame rate stays the 1 player one. A PC that cannot hold 60 in both copies runs co-op at 60 in slow motion.
 # Cars (launcher.ini cars = 32, 64, 128 or 255) sets the five car settings below on every copy started, so both
 # players always build the same number of cars. With no cars line the copies' own settings are left as they are.
 param(
@@ -29,26 +31,15 @@ function Read-Ini {
   $s
 }
 
-# Sets key = value in a settings.toml. $value is written as is, so strings must carry their quotes.
-function Set-Toml([string]$path, [string]$key, [string]$value) {
-  $text = if (Test-Path $path) { [IO.File]::ReadAllText($path) } else { '' }
-  $pattern = "(?m)^\s*$([regex]::Escape($key))\s*=.*$"
-  if ($text -match $pattern) {
-    $text = [regex]::Replace($text, $pattern, "$key = $value")
-  } else {
-    if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $text += "`n" }
-    $text += "$key = $value`n"
-  }
-  [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
-}
+. (Join-Path $root 'CoopToml.ps1')
 
 # Car presets: vehicles built, cars wanted on the road, part pool growth (%), keep-alive radius (m), GPU ring (MB).
 # 0 means the game's own value. 255 is the most the game can count (256 wraps to 0).
 $carPresets = @{
-  '32'  = @{ crackdown_vehicle_instances = '0';   crackdown_traffic_cars = '0';   crackdown_object_pool_scale = '100'; crackdown_traffic_radius = '0';   crackdown_gpu_ring_mb = '0' }
-  '64'  = @{ crackdown_vehicle_instances = '64';  crackdown_traffic_cars = '50';  crackdown_object_pool_scale = '200'; crackdown_traffic_radius = '150'; crackdown_gpu_ring_mb = '28' }
-  '128' = @{ crackdown_vehicle_instances = '128'; crackdown_traffic_cars = '100'; crackdown_object_pool_scale = '400'; crackdown_traffic_radius = '150'; crackdown_gpu_ring_mb = '28' }
-  '255' = @{ crackdown_vehicle_instances = '255'; crackdown_traffic_cars = '220'; crackdown_object_pool_scale = '500'; crackdown_traffic_radius = '150'; crackdown_gpu_ring_mb = '28' }
+  '32'  = @{ 'crackdown.vehicle_instances' = '0';   'crackdown.traffic_cars' = '0';   'crackdown.object_pool_scale' = '100'; 'crackdown.traffic_radius' = '0';   'crackdown.gpu_ring_mb' = '0' }
+  '64'  = @{ 'crackdown.vehicle_instances' = '64';  'crackdown.traffic_cars' = '50';  'crackdown.object_pool_scale' = '200'; 'crackdown.traffic_radius' = '150'; 'crackdown.gpu_ring_mb' = '28' }
+  '128' = @{ 'crackdown.vehicle_instances' = '128'; 'crackdown.traffic_cars' = '100'; 'crackdown.object_pool_scale' = '400'; 'crackdown.traffic_radius' = '150'; 'crackdown.gpu_ring_mb' = '28' }
+  '255' = @{ 'crackdown.vehicle_instances' = '255'; 'crackdown.traffic_cars' = '220'; 'crackdown.object_pool_scale' = '500'; 'crackdown.traffic_radius' = '150'; 'crackdown.gpu_ring_mb' = '28' }
 }
 
 $ini = Read-Ini
@@ -90,33 +81,35 @@ Get-Process crackdown -ErrorAction SilentlyContinue |
   Stop-Process -Force
 Start-Sleep -Milliseconds 1500
 
+$coopFps = if ("$($ini.coop_fps)" -eq '60') { '60' } else { '30' }
 $copies = if ($Players -eq 1) { @('A') } else { @('A', 'B') }
 foreach ($role in $copies) {
   $toml = Join-Path $root "$role\user_data\settings.toml"
-  Set-Toml $toml 'crackdown_traffic_density' $ini.traffic
+  Set-Toml $toml 'crackdown.traffic_density' $ini.traffic
   if ($ini.cars -and $carPresets.ContainsKey($ini.cars)) {
     foreach ($entry in $carPresets[$ini.cars].GetEnumerator()) { Set-Toml $toml $entry.Key $entry.Value }
   }
-  if ($renderScale) { Set-Toml $toml 'resolution_scale' $renderScale }
+  Set-Toml $toml 'crackdown.window_size_units' '"physical"'
+  if ($renderScale) { Set-Toml $toml 'crackdown.resolution_scale' $renderScale }
   if ($Players -eq 2 -and $Screen -eq 'split') {
-    Set-Toml $toml 'fullscreen' 'false'
-    Set-Toml $toml 'monitor' "$p1Monitor"
-    Set-Toml $toml 'crackdown_aspect_ratio' '"32:9"'
-    Set-Toml $toml 'window_width' '1600'
-    Set-Toml $toml 'window_height' '450'
+    Set-Toml $toml 'ui.fullscreen' 'false'
+    Set-Toml $toml 'ui.monitor' "$p1Monitor"
+    Set-Toml $toml 'crackdown.aspect_ratio' '"32:9"'
+    Set-Toml $toml 'ui.window_width' '1600'
+    Set-Toml $toml 'ui.window_height' '450'
   } else {
     $monitor = if ($role -eq 'A') { $p1Monitor } else { $p2Monitor }
-    Set-Toml $toml 'monitor' "$monitor"
+    Set-Toml $toml 'ui.monitor' "$monitor"
     if ($window) {
-      Set-Toml $toml 'fullscreen' 'false'
-      Set-Toml $toml 'crackdown_aspect_ratio' '"16:9"'
-      Set-Toml $toml 'window_width' "$($window[0])"
-      Set-Toml $toml 'window_height' "$($window[1])"
+      Set-Toml $toml 'ui.fullscreen' 'false'
+      Set-Toml $toml 'crackdown.aspect_ratio' '"16:9"'
+      Set-Toml $toml 'ui.window_width' "$($window[0])"
+      Set-Toml $toml 'ui.window_height' "$($window[1])"
     } else {
-      Set-Toml $toml 'fullscreen' 'true'
-      Set-Toml $toml 'crackdown_aspect_ratio' "`"$(Get-Aspect $screens[$monitor - 1].Bounds)`""
-      Set-Toml $toml 'window_width' '960'
-      Set-Toml $toml 'window_height' '540'
+      Set-Toml $toml 'ui.fullscreen' 'true'
+      Set-Toml $toml 'crackdown.aspect_ratio' "`"$(Get-Aspect $screens[$monitor - 1].Bounds)`""
+      Set-Toml $toml 'ui.window_width' '960'
+      Set-Toml $toml 'ui.window_height' '540'
     }
   }
 }
@@ -128,7 +121,11 @@ $half = [int]([Environment]::ProcessorCount / 2)
 $procs = @{}
 foreach ($role in $copies) {
   $dir = Join-Path $root $role
-  $procs[$role] = Start-Process (Join-Path $dir 'crackdown.exe') -WorkingDirectory $dir -PassThru
+  # The instance name keeps each copy's own identity, so the two never take each other's.
+  $env:CRACKDOWN_ONLINE_INSTANCE = $role.ToLowerInvariant()
+  $gameArgs = @("--user_data_root=`"$(Join-Path $dir 'user_data')`"")
+  if ($Players -eq 2) { $gameArgs += "--crackdown.frame_rate=$coopFps" }
+  $procs[$role] = Start-Process (Join-Path $dir 'crackdown.exe') -WorkingDirectory $dir -PassThru -ArgumentList $gameArgs
   if ($role -eq 'A' -and $copies.Count -gt 1) { Start-Sleep -Seconds 5 }
 }
 if ($splitCores) {

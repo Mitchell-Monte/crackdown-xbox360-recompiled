@@ -26,24 +26,20 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
-#include <chrono>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/ppc/func.h>
+#include <rex/logging/log_category.h>
 
 #include "guest_image.h"
+#include "settings.h"
 
 #pragma comment(lib, "dbghelp.lib")
 #pragma comment(lib, "winmm.lib")
 
-REXCVAR_DEFINE_BOOL(crackdown_bench_profile, false, "Crackdown",
-                    "Testing: sample the busy threads' stacks while the benchmark records (writes <out>.profile.txt)");
 
 namespace crackdown {
 namespace {
@@ -201,7 +197,7 @@ bool IsWait(const std::string& n) {
 }  // namespace
 
 void ProfilerStart() {
-  if (!REXCVAR_GET(crackdown_bench_profile) || g_run.load()) return;
+  if (!crackdown::Settings().bench_profile.Get() || g_run.load()) return;
   g_main_tid = GetCurrentThreadId();
   g_run = true;
   g_thread = std::thread(SamplerMain);
@@ -227,8 +223,8 @@ void ProfilerStop(const std::string& out_path) {
   // Recompiled guest functions are named from the image's own host -> guest table, so a build without a PDB (the
   // Release config) still profiles by guest function.
   std::vector<std::pair<uintptr_t, uint32_t>> guest_fns;
-  for (const PPCFuncMapping* m = crackdown::SelectedGuest().image->func_mappings; m && m->guest != 0; ++m) {
-    guest_fns.emplace_back(reinterpret_cast<uintptr_t>(m->host), uint32_t(m->guest));
+  for (const PPCFuncMapping* m = crackdown::SelectedGuest().image->func_mappings; m && m->address != 0; ++m) {
+    guest_fns.emplace_back(reinterpret_cast<uintptr_t>(m->host), uint32_t(m->address));
   }
   std::sort(guest_fns.begin(), guest_fns.end());
   auto name_of = [&](uint64_t pc) -> const std::string& {
@@ -345,8 +341,6 @@ void ProfilerStop(const std::string& out_path) {
 }  // namespace crackdown
 
 #else
-#include <chrono>
-#include <string>
 namespace crackdown {
 void ProfilerStart() {}
 void ProfilerStop(const std::string&) {}
