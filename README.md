@@ -10,6 +10,8 @@
 
 </div>
 
+Playing the second game? There is a [Crackdown 2 co-op edition](https://github.com/Mitchell-Monte/crackdown-2-recomp) too.
+
 ## What this fork adds
 
 - **Local co-op on one PC.** Two copies of the game run side by side, linked by the port's Local Network
