@@ -39,7 +39,7 @@ $readme = [IO.File]::ReadAllText((Join-Path $repo 'packaging\README.txt')).Repla
 
 # Launcher scripts and docs.
 $scripts = 'Start Co-op.bat', 'Start Split Screen.bat', 'Start Solo.bat', 'Relaunch Co-op.bat', 'Co-op Settings.bat',
-  'Co-op Settings.ps1', 'Setup Co-op.bat', 'Setup-Coop.ps1', 'CoopToml.ps1', 'Start-Crackdown.ps1', 'HOW TO PLAY.txt'
+  'Co-op Settings.ps1', 'Setup Co-op.bat', 'Setup-Coop.ps1', 'CoopToml.ps1', 'CoopMenu.ps1', 'Start-Crackdown.ps1', 'HOW TO PLAY.txt'
 foreach ($item in $scripts) { Copy-Item (Join-Path $coop $item) (Join-Path $stage $item) -Force }
 [IO.File]::WriteAllText((Join-Path $stage 'launcher.ini'), "players = 2`r`nscreen = two`r`ntraffic = 100`r`ncars = 128`r`nsplit_cores = 0`r`n",
   (New-Object Text.UTF8Encoding $false))
