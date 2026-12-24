@@ -49,7 +49,8 @@ $bad = @()
 $gameNames = '\.(xex|xexp|iso|xcp|stfs|god|str|xwb|xzp|bik|sav|log|dmp|pdb)$|^image_|default\.xex|\.pak$|texture_pack|video_pack'
 # The user name and the folders this build came from, so no local path leaks into the package.
 $repoParent = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$words = @($env:USERNAME, (Split-Path $repoParent -Leaf), $env:CRACKDOWN_PRIVATE_WORDS, 'C:\Users\', 'C:/Users/') |
+$folder = Split-Path $repoParent -Leaf  # as part of a path: the name alone can be an ordinary word
+$words = @($env:USERNAME, "\$folder\", "/$folder/", $env:CRACKDOWN_PRIVATE_WORDS, 'C:\Users\', 'C:/Users/') |
   Where-Object { $_ -and $_.Length -ge 4 }
 $latin1 = [Text.Encoding]::GetEncoding(28591)
 Get-ChildItem $stage -Recurse -File | ForEach-Object {
