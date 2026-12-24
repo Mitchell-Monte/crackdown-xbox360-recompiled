@@ -16,7 +16,7 @@ Update 6 package. The co-op fixes and the city mods only run with Title Update 6
   sent to him.
 - **Co-op runs at 30 FPS by default.** Both games share one speed, so a PC that can't hold 60 in both runs the game in
   slow motion. To try 60, put `coop_fps = 60` in `launcher.ini`. Solo play keeps its own frame rate.
-- **New settings menu**: `Co-op Settings.bat` has a new look and also works with the keyboard. The settings are the same.
+- **New settings menu**: `Co-op Settings.bat` has a new look and also works with an Xbox controller or the keyboard. The settings are the same.
 - **The co-op menu has changed**: it is now Campaign > Play Now - Co-op > Host/Join Local Network Game.
 
 ### Install

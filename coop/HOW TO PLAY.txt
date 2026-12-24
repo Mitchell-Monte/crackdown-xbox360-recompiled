@@ -14,7 +14,8 @@ Start
   Start Co-op.bat         2 players. Uses the screen picked in Co-op Settings (two monitors or split screen).
   Start Split Screen.bat  2 players on one monitor: Player 1 on the top half, Player 2 on the bottom half.
   Relaunch Co-op.bat      Closes both games and starts co-op again.
-  Co-op Settings.bat      Every setting, in three tabs (below). "Save and start" launches.
+  Co-op Settings.bat      Every setting, in three pages (below). "Save and start" launches.
+                          Works with the mouse, the keyboard or an Xbox controller.
 
 Co-op Settings
   Game      Pedestrians, pedestrian limit, traffic, most cars, explosions, gang aggression, Agency heat,
