@@ -42,6 +42,8 @@ Notes
   - Stutter in big crowds: keep the game on an internal SSD. An external USB hard drive
     can't stream the city fast enough at high pedestrian/traffic levels. The first visit to an area also hitches
     while its shaders are built; that goes away once they're cached.
+  - Both games share one speed. In a big fight the game can slow down a little when the PC cannot keep both at 30;
+    fewer pedestrians and 1x render resolution help.
   - Most cars: 32 is the original game. 64 and 128 are well tested; 255 (about 190 driving) needs a strong CPU,
     because each player's game runs the whole city. Raise Traffic too, or the extra cars stay parked.
     255 is the game's hard limit.
